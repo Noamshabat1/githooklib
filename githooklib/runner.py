@@ -88,13 +88,12 @@ class HookRunner:
         """Run the steps and return how each one went."""
         setup_logging(logging.getLevelName(self._config.log_level))
         self._checks_a_commit = self._is_about_staged_files(context)
+        if not self._options.by_hand and not any(step.is_about(context) for step in steps):
+            return []  # no step is about these changes, so there is nothing to say
         with self._only_what_is_checked(), separate_step_output():
             # Only now, because a file deleted after it was staged is back here for a while.
             files = existing(context.project_root, context.changed_files)
             context = replace(context, files=files)
-            due = any(step.applies_to(context) for step in steps)
-            if not due and not self._options.by_hand:
-                return []  # no step is about these changes, so there is nothing to say
             self._terminal.start(context.hook_name, [step.name for step in steps])
             try:
                 outcomes = self._run_all(context, steps)
@@ -183,7 +182,7 @@ class HookRunner:
                 if not isinstance(result, HookResult):
                     raise TypeError(f"execute() should return a HookResult, not {result!r}")
             except SystemExit as stop:  # `sys.exit()` in a hook ends that hook and nothing else
-                message = None if isinstance(stop.code, int) else stop.code
+                message = str(stop.code) if isinstance(stop.code, str) else None
                 result = HookResult(stop.code in (None, 0), message)
             except Exception as error:  # a broken hook must stop the commit, not githooklib
                 result = HookResult(False, _short_traceback(error))

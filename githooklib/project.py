@@ -18,6 +18,8 @@ from .output import Terminal
 from .runner import HookRunner, RunOptions, StepOutcome, exit_code
 from .steps import Step, build_steps, hooks_with_steps
 
+_MESSAGE_HOOKS = ("commit-msg", "prepare-commit-msg", "applypatch-msg")
+
 
 @dataclass(frozen=True)
 class Project:
@@ -72,6 +74,9 @@ class Project:
             hint = did_you_mean(hook_name, defined)
             there = f" There are steps for: {', '.join(defined)}." if defined else ""
             raise GithooklibException(f"There is nothing to run for {hook_name}.{hint}{there}")
+        message_file = self.git.git_dir / "COMMIT_EDITMSG"
+        if not arguments and hook_name in _MESSAGE_HOOKS and message_file.is_file():
+            arguments = [str(message_file)]  # the last message, so there is one to try it on
         context = GitHookContext(hook_name, [hook_name, *arguments], self.git.root)
         if files is None:
             context.changed_files = changed_files(self.git, context, by_hand=True)

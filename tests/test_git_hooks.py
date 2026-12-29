@@ -178,7 +178,9 @@ def test_a_tool_gets_gits_arguments(repo: Repo) -> None:
     read = "python -c 'import sys; print(open(sys.argv[1]).read())' {args}"
     repo.set_up(f"hooks:\n  commit-msg:\n    steps:\n      - run: {read}\n")
     repo.git("commit", "--allow-empty", "-m", "hello")
-    assert "hello" in repo.tool("run", "commit-msg", "-v", "--", ".git/COMMIT_EDITMSG")
+    assert "hello" in repo.tool("run", "commit-msg", "-v")
+    message = repo.write("other.txt", "from a file")
+    assert "from a file" in repo.tool("run", "commit-msg", "-v", "--", str(message))
 
 
 def test_a_python_hook_reads_and_changes_the_message(repo: Repo) -> None:

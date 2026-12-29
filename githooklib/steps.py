@@ -42,17 +42,24 @@ class Step:
         """Return the context with only this step's files."""
         return context.narrowed(self.files, self.exclude)
 
-    def applies_to(self, context: GitHookContext) -> bool:
-        """Tell whether there is anything for this step to do.
+    def is_about(self, context: GitHookContext) -> bool:
+        """Tell whether something this step looks at has changed.
 
-        A step without patterns always runs, and a deleted file is a change too: the tests
-        should run after it. Only a step that is given file names needs files that still exist.
+        A step without patterns is about everything, and a deleted file is a change too: the
+        tests should run after it.
         """
-        if self.needs_files:
-            return bool(self.narrow(context).files)
-        if not self.files and not self.exclude:
+        if not self.files and not self.exclude and not self.needs_files:
             return True
         return bool(select(context.changed_files, self.files, self.exclude))
+
+    def applies_to(self, context: GitHookContext) -> bool:
+        """Tell whether there is anything for this step to do now.
+
+        A step that is given file names also needs files that still exist.
+        """
+        if self.needs_files and not self.narrow(context).files:
+            return False
+        return self.is_about(context)
 
 
 @dataclass(frozen=True)

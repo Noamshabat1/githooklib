@@ -42,11 +42,9 @@ class GitHookContext:
     @property
     def message_file(self) -> Path:
         """The file with the commit message, for the hooks about messages."""
-        if self.args:
-            return self.project_root / self.args[0]
-        from .git import Git
-
-        return Git.find(self.project_root).git_dir / "COMMIT_EDITMSG"
+        if not self.args:
+            raise ValueError(f"Git gives {self.hook_name} no commit message.")
+        return self.project_root / self.args[0]
 
     @property
     def commit_message(self) -> str:

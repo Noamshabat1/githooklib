@@ -97,10 +97,13 @@ def _uninstall(options: argparse.Namespace, terminal: Terminal) -> int:
 
 
 def _run(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .installer import HookState, Installer
     from .project import Project
     from .runner import RunOptions
 
     project = Project.open()
+    if Installer(project.git).state(options.hook) is HookState.OUTDATED:
+        terminal.line(f"Run `githooklib install` to update the installed {options.hook} hook.")
     files = project.git.tracked() if options.all_files else _relative(project.git, options.files)
     run_options = RunOptions(by_hand=True, verbose=options.verbose, use_cache=not options.no_cache)
     return project.run_by_hand(options.hook, options.for_the_hook, files, terminal, run_options)

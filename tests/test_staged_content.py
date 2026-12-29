@@ -158,6 +158,15 @@ def test_a_run_by_hand_never_stages_anything(formatted: Repo) -> None:
         assert formatted.git("diff", "--cached") == ""
 
 
+def test_files_are_left_alone_when_no_step_is_about_them(formatted: Repo) -> None:
+    file = formatted.write("a.md", "staged\n")
+    formatted.git("add", ".")
+    file.write_text("mine\n")
+    before = file.stat().st_mtime_ns
+    formatted.commit()
+    assert file.stat().st_mtime_ns == before
+
+
 def test_commit_all_and_commit_one_file(formatted: Repo) -> None:
     formatted.write("a.txt", "a\n")
     formatted.write("b.txt", "b\n")

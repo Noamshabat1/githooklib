@@ -70,6 +70,7 @@ def test_a_hook_from_1x_is_replaced(repo: Repo) -> None:
     repo.write(".git/hooks/pre-commit", SCRIPT_FROM_1X)
     repo.config(PASS)
     assert "needs an update" in repo.tool("list")
+    assert "Run `githooklib install` to update" in repo.tool("run", "pre-commit")
     assert "runs first" not in repo.tool("install")
     assert "(installed)" in repo.tool("list")
 
@@ -89,6 +90,27 @@ def test_a_missing_hooks_folder_is_made(repo: Repo) -> None:
     repo.tool("install")
     repo.git("add", ".")
     assert "mine" in repo.commit()
+
+
+def test_hooks_work_in_a_submodule(repo: Repo, tmp_path) -> None:
+    inner = Repo.create(tmp_path / "inner")
+    inner.write("a.txt", "a")
+    inner.git("add", ".")
+    inner.commit()
+    allow = ("-c", "protocol.file.allow=always")
+    repo.git(*allow, "submodule", "--quiet", "add", inner.path.as_posix(), "part")
+    part = Repo(repo.path / "part")
+    part.set_up(PASS)
+    part.write("b.txt", "b")
+    part.git("add", ".")
+    assert "mine" in part.commit()
+
+    repo.set_up("hooks:\n  pre-commit:\n    steps:\n      - use: private-keys\n")
+    part.write("c.txt", "c")
+    part.git("add", ".")
+    part.commit()
+    repo.git("add", ".")
+    assert "private-keys" in repo.commit()
 
 
 def test_hooks_work_in_another_worktree(repo: Repo, tmp_path) -> None:
