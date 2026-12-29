@@ -1,0 +1,45 @@
+# Changelog
+
+## 2.0.0
+
+Rewritten from the ground up. Hooks and configuration files from 1.x go on working. Run `githooklib install` once to update the installed scripts.
+
+### Now works
+
+- `commit-msg` hooks get the commit message. In 1.0.2 the example refused every commit.
+- `pre-push` hooks get what Git sends, and are about the commits being pushed.
+- The settings file: chains, parallel steps, file patterns, search folders, and the cache were read and never used.
+- Two hooks for the same Git hook.
+- Subfolders, other worktrees, and file names with spaces or in any language.
+- Desktop notifications without setting up email too.
+
+### Safer
+
+- Unstaged changes never end up in a commit when a formatter stages a file.
+- A hook that was there before is kept and runs first. `install` used to overwrite it, and `uninstall` used to delete it.
+- A mistake in the settings file, or in a hook file, stops the commit and says what is wrong.
+- Text from tools can no longer reach PowerShell or AppleScript as code.
+
+### New
+
+- `githooklib init` makes a working hook, with steps for the tools the project uses.
+- Steps with `run` and `use`, five built-in checks, `restage`, `exclude`, `cwd`, and `with`.
+- `@hook` for a hook that is one function.
+- `run --all-files` and `--files`, and `GITHOOKLIB_SKIP`.
+- Hooks find the tools of the project's virtual environment, also from an editor.
+
+### Changed
+
+- Python 3.10 is the oldest version. 1.0.2 said 3.8 and didn't start there.
+- PyYAML is the only dependency on Python 3.11 and newer.
+- What a hook prints is shown when it fails, or with `--verbose`.
+- A step that changes files and doesn't stage them stops the commit.
+- An example whose tool isn't installed stops the commit. It used to pass without checking.
+- `file_patterns` under a Git hook in the settings file now does what it says.
+- The settings file is looked for in the repository's top folder only.
+- Server hooks such as `pre-receive` are no longer listed. They never ran.
+- Only names imported from `githooklib`, `githooklib.command`, `githooklib.context`, `githooklib.git_hook`, and `githooklib.logger` are for others to use. The rest of the inside is new.
+
+## 1.0.2, 1.0.1, 1.0.0 - January 15, 2026
+
+File patterns, command timeouts, six example hooks, and settings for chains, caching, and notifications.

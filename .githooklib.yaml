@@ -1,0 +1,24 @@
+# githooklib checks its own commits.
+hooks:
+  pre-commit:
+    steps:
+      - use: merge-conflicts
+      - use: private-keys
+      - use: large-files
+      - use: data-files
+
+      - run: ruff check --fix --quiet {files}
+        files: "*.py"
+        restage: true
+
+      - run: ruff format --quiet {files}
+        files: "*.py"
+        restage: true
+
+      - run: mypy
+        files: "githooklib/**/*.py"
+
+  pre-push:
+    steps:
+      - run: python -m pytest
+        files: ["*.py", "README.md", "pyproject.toml"]
