@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 
 from .changes import changed_files
 from .config import Config, load_config
@@ -30,9 +29,9 @@ class Project:
     python_hooks: Sequence[PythonHook]
 
     @classmethod
-    def open(cls, start: Path | None = None) -> Project:
-        """Read the repository that a folder belongs to."""
-        git = Git.find(start)
+    def open(cls, git: Git | None = None) -> Project:
+        """Read a repository: this one, or the one the current folder belongs to."""
+        git = git or Git.find()
         config = load_config(git.root)
         return cls(git, config, load_python_hooks(git.root, config.hook_search_paths))
 

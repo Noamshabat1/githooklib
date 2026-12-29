@@ -120,10 +120,11 @@ githooklib doctor                  # Look for reasons why hooks wouldn't run
 
 `run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, and `--no-cache`. On a build server, use `githooklib run pre-commit --all-files`.
 
-To leave steps out of one commit, name them:
+To leave steps out of a commit, name them:
 
 ```bash
-GITHOOKLIB_SKIP=black,pytest git commit
+GITHOOKLIB_SKIP=black,pytest git commit      # macOS, Linux, and Git Bash
+$env:GITHOOKLIB_SKIP = "black,pytest"        # PowerShell, until you close it
 ```
 
 ## Configuration
@@ -157,14 +158,14 @@ hooks:
 
 A step has one of these:
 
-| | |
+| Setting | What it does |
 | --- | --- |
 | `run` | A command. `{files}` becomes the matching files, and `{args}` what Git gave the hook. It runs without a shell, so it works the same everywhere. |
 | `use` | A built-in check, or one of your own Python hooks by name. |
 
 And any of these:
 
-| | |
+| Setting | What it does |
 | --- | --- |
 | `files`, `exclude` | Patterns. `*` matches any text, folders included, and `**/` matches any folders or none. |
 | `restage` | Put the step's changes to the files in the commit. Without it, a step that changes files stops the commit. |
@@ -232,7 +233,7 @@ A value such as `$SLACK_WEBHOOK` is read from that environment variable, so secr
 
 ### GitHook
 
-| | |
+| Name | What it is |
 | --- | --- |
 | `get_hook_name()` | The Git hook, such as `pre-commit` or `pre-push`. |
 | `get_file_patterns()` | Patterns such as `["*.py"]`. Leave it out to always run. |
@@ -244,7 +245,7 @@ A class can take options in `__init__`, and `@hook` functions can take them afte
 
 ### GitHookContext
 
-| | |
+| Name | What it is |
 | --- | --- |
 | `files` | The changed files that match the hook's patterns and still exist. |
 | `get_changed_files()` | Every changed file, deleted ones included. |

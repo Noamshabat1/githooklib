@@ -117,7 +117,7 @@ def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
     lines: list[str] = []
     if options.hook in HOOKS_WITH_STDIN:
         lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
-    return Project.open().run_from_git(options.hook, options.arguments, lines, terminal)
+    return Project.open(git).run_from_git(options.hook, options.arguments, lines, terminal)
 
 
 def _list(_options: argparse.Namespace, terminal: Terminal) -> int:

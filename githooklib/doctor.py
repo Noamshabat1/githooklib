@@ -32,7 +32,7 @@ def examine() -> Iterator[Finding]:
     yield Finding(f"Repository: {git.root}")
     yield from _backups(git)
     try:
-        project = Project.open()
+        project = Project.open(git)
         hooks = project.hooks()
     except GithooklibException as error:
         yield Finding("The hooks can't be read", str(error))

@@ -70,6 +70,8 @@ def leftover_backups(git: Git) -> list[Path]:
 
 def _partly_staged(git: Git) -> list[str]:
     unstaged = set(git.unstaged())
+    if not unstaged:
+        return []
     both = [name for name in git.staged("ACMRT") if name in unstaged]
     entries = git.staged_entries(both) if both else {}
     return [
