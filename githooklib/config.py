@@ -239,6 +239,8 @@ def _refuse_contradictions(step: StepConfig, section: _Section) -> None:
         raise ConfigurationError(f"{section.at('with')} only goes with `use`.")
     if step.cwd and not step.run:
         raise ConfigurationError(f"{section.at('cwd')} only goes with `run`.")
+    if step.cwd and (step.cwd.startswith("/") or ".." in step.cwd.split("/")):
+        raise ConfigurationError(f"{section.at('cwd')} should be a folder in the repository.")
     if step.restage and step.parallel:
         raise ConfigurationError(
             f"{section.at('restage')}: a step that changes files can't run beside others. "

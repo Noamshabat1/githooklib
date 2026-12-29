@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import WINDOWS, Repo, python
 
-from githooklib import GitHookContext
+from githooklib import CommandExecutor, GitHookContext
 from githooklib import steps as steps_module
+from githooklib.command import tool_environment
 from githooklib.steps import CommandCheck
 
 FAIL = python("raise SystemExit(4)")
@@ -91,6 +94,28 @@ def test_a_timeout_stops_everything_the_step_started(repo: Repo) -> None:
     assert not (repo.path / "still_running").exists()
 
 
+@pytest.mark.skipif(WINDOWS, reason="Windows can't find what a finished program started")
+def test_a_timeout_also_stops_what_outlived_the_step(repo: Repo) -> None:
+    code = "import subprocess; subprocess.Popen(['sleep', '30'])"
+    started = time.time()
+    result = CommandExecutor().run(["python", "-c", code], timeout=1)
+    assert result.exit_code == 124
+    assert time.time() - started < 5
+
+
+def test_tools_beside_githooklib_are_found_without_an_active_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    here = str(Path(sys.executable).parent)
+    monkeypatch.setattr(sys, "base_prefix", "somewhere else")
+    monkeypatch.setenv("PATH", "start")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.setenv("CONDA_PREFIX", "the base one, which conda always activates")
+    assert tool_environment()["PATH"].startswith(here)
+    monkeypatch.setenv("VIRTUAL_ENV", "the person's choice")
+    assert tool_environment()["PATH"] == "start"
+
+
 def test_a_tool_that_is_not_there(repo: Repo) -> None:
     _steps(repo, "run: no-such-tool --check")
     output = repo.commit(fails=True)
@@ -123,13 +148,16 @@ def test_a_deleted_file_runs_the_tests_but_is_not_given_to_a_tool(repo: Repo) ->
     assert "lint   skipped" in output
 
 
-def test_a_step_in_a_subfolder_gets_paths_from_there(repo: Repo) -> None:
-    repo.write("web/src/app.js", "x")
+def test_a_step_in_a_subfolder_gets_only_the_files_there(repo: Repo) -> None:
     repo.write("web/check.py", "import sys; assert sys.argv[1:] == ['src/app.js'], sys.argv\n")
-    _steps(repo, "cwd: web, exclude: '*.py', run: 'python check.py {files}'")
-    repo.write("web/src/app.js", "y")
+    _steps(repo, "name: web, cwd: ./web/, files: '*.js', run: 'python check.py {files}'")
+    repo.write("outside.js", "x")
     repo.git("add", ".")
-    assert "ok" in repo.commit()
+    assert "web" not in repo.commit()
+    repo.write("web/src/app.js", "x")
+    repo.write("outside.js", "y")
+    repo.git("add", ".")
+    assert "web  ok" in repo.commit()
 
 
 def test_a_long_list_of_files_is_split(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:

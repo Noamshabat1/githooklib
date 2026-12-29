@@ -65,7 +65,8 @@ def tool_environment() -> dict[str, str]:
     """
     environment = dict(os.environ)
     environment.setdefault("PYTHONIOENCODING", "utf-8")
-    if not {"VIRTUAL_ENV", "CONDA_PREFIX"} & set(environment) and _is_in_project_environment():
+    active = environment.get("VIRTUAL_ENV") or environment.get("CONDA_PREFIX") == sys.prefix
+    if not active and _is_in_project_environment():
         folders = [str(Path(sys.executable).parent), sysconfig.get_path("scripts")]
         path = [*dict.fromkeys(folders), environment.get("PATH", "")]
         environment["PATH"] = os.pathsep.join(path)
@@ -232,9 +233,7 @@ def _decode(output: bytes | None, text: bool) -> str:
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
-    """Stop a process and the ones it started."""
-    if process.poll() is not None:
-        return
+    """Stop a process and the ones it started, which can outlive it."""
     if _WINDOWS:
         subprocess.run(
             ["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False

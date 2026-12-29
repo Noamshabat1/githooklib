@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import posixpath
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .command import NOT_FOUND, CommandExecutor, CommandResult
@@ -24,6 +25,7 @@ class Step:
     """One thing to run in a hook.
 
     ``check`` does the work, so a new kind of step is a new kind of check and nothing else.
+    With a ``folder``, the step is only about the files in it.
     ``identity`` is everything that would make an earlier result out of date.
     """
 
@@ -31,6 +33,7 @@ class Step:
     check: Check
     files: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    folder: str = ""
     needs_files: bool = False
     parallel: bool = False
     continue_on_failure: bool = False
@@ -40,7 +43,7 @@ class Step:
 
     def narrow(self, context: GitHookContext) -> GitHookContext:
         """Return the context with only this step's files."""
-        return context.narrowed(self.files, self.exclude)
+        return replace(context, files=self._mine(context.files))
 
     def is_about(self, context: GitHookContext) -> bool:
         """Tell whether something this step looks at has changed.
@@ -48,9 +51,9 @@ class Step:
         A step without patterns is about everything, and a deleted file is a change too: the
         tests should run after it.
         """
-        if not self.files and not self.exclude and not self.needs_files:
+        if not (self.files or self.exclude or self.folder or self.needs_files):
             return True
-        return bool(select(context.changed_files, self.files, self.exclude))
+        return bool(self._mine(context.changed_files))
 
     def applies_to(self, context: GitHookContext) -> bool:
         """Tell whether there is anything for this step to do now.
@@ -60,6 +63,10 @@ class Step:
         if self.needs_files and not self.narrow(context).files:
             return False
         return self.is_about(context)
+
+    def _mine(self, paths: Sequence[str]) -> list[str]:
+        here = [path for path in paths if path.startswith(self.folder)]
+        return select(here, self.files, self.exclude)
 
 
 @dataclass(frozen=True)
@@ -160,12 +167,12 @@ def _find(name: str, available: Mapping[str, PythonHook], hook_name: str) -> Pyt
 
 
 def _command_step(step: StepConfig, hook_config: HookConfig) -> Step:
-    inside = (f"{step.cwd.strip('/')}/**",) if step.cwd else ()
     return Step(
         name=step.name,
         check=CommandCheck(step.run, step.cwd, step.timeout),
-        files=step.files or hook_config.files or inside,
+        files=step.files or hook_config.files,
         exclude=step.exclude,
+        folder=f"{posixpath.normpath(step.cwd)}/" if step.cwd else "",
         needs_files=FILES in step.run,
         parallel=step.parallel,
         continue_on_failure=step.continue_on_failure,
@@ -176,10 +183,13 @@ def _command_step(step: StepConfig, hook_config: HookConfig) -> Step:
 
 
 def _python_step(step: StepConfig, python_hook: PythonHook, hook_config: HookConfig) -> Step:
-    _check_options(step, python_hook)
+    try:
+        check = python_hook.configure(**step.options)
+    except TypeError as error:
+        raise ConfigurationError(f"{step.name}: {error}") from None
     return Step(
         name=step.name,
-        check=python_hook.configure(**step.options),
+        check=check,
         files=step.files or python_hook.files or hook_config.files,
         exclude=(*step.exclude, *python_hook.exclude),
         parallel=step.parallel,
@@ -188,13 +198,6 @@ def _python_step(step: StepConfig, python_hook: PythonHook, hook_config: HookCon
         cache=step.cache,
         identity=(python_hook.name, sorted(step.options.items())),
     )
-
-
-def _check_options(step: StepConfig, python_hook: PythonHook) -> None:
-    try:
-        python_hook.configure(**step.options)
-    except TypeError as error:
-        raise ConfigurationError(f"{step.name}: {error}") from None
 
 
 def _explain(result: CommandResult, outputs: Sequence[str]) -> str:

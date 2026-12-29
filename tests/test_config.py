@@ -113,6 +113,7 @@ def test_commands_and_their_names(command: object, words: tuple[str, ...], name:
         (_steps({"run": "a --in={files}"}), "a space before and after {files}"),
         (_steps({"run": "x", "with": {"a": 1}}), "only goes with `use`"),
         (_steps({"use": "x", "cwd": "web"}), "only goes with `run`"),
+        (_steps({"run": "x", "cwd": "../web"}), "a folder in the repository"),
         (_steps({"run": "x", "restage": True, "parallel": True}), "can't run beside others"),
         (_steps({"run": "x", "cache": True}), "needs {files}"),
         (_steps({"run": "x", "timeout": 0}), "more than 0"),
