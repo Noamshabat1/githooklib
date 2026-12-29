@@ -1,32 +1,24 @@
-# Githooklib Configuration Example
-# This is an example configuration file for the githooklib project itself
-
-hook_search_paths:
-  - githooks
-
-log_level: INFO
-
-performance:
-  caching_enabled: true
-  parallel_execution: false
-  max_workers: 4
-
-notifications:
-  enabled: false
-  on_failure: true
-  on_success: false
-  
-  desktop:
-    enabled: false
-
+# githooklib checks its own commits.
 hooks:
   pre-commit:
-    enabled: true
-    file_patterns:
-      - "*.py"
-  
-  pre-push:
-    enabled: true
-    file_patterns:
-      - "*.py"
+    steps:
+      - use: merge-conflicts
+      - use: private-keys
+      - use: large-files
+      - use: data-files
 
+      - run: ruff check --fix --quiet {files}
+        files: "*.py"
+        restage: true
+
+      - run: ruff format --quiet {files}
+        files: "*.py"
+        restage: true
+
+      - run: mypy
+        files: "githooklib/**/*.py"
+
+  pre-push:
+    steps:
+      - run: python -m pytest
+        files: ["*.py", "README.md", "pyproject.toml"]

@@ -1,246 +1,301 @@
 # githooklib
 
-A Python framework for creating, managing, and installing Git hooks with automatic discovery and CLI tools.
+A Python framework for creating, managing, and installing Git hooks, with automatic discovery and a simple command line.
 
-[![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Tests](https://github.com/Noamshabat1/githooklib/actions/workflows/tests.yml/badge.svg)](https://github.com/Noamshabat1/githooklib/actions/workflows/tests.yml)
+[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#requirements)
+
+```text
+$ git commit -m "Add search"
+pre-commit
+  merge-conflicts  ok       0.0s
+  private-keys     ok       0.0s
+  black            fixed    0.2s  1 file
+  flake8           failed   0.2s
+  no-breakpoints   skipped  an earlier step failed
+
+flake8
+  search.py:1:1: F401 'os' imported but unused
+
+The commit was stopped. To commit anyway, add --no-verify.
+```
 
 ## Features
 
-- Simple & powerful API for creating Git hooks
-- Automatic hook discovery and installation
-- File pattern matching for conditional execution
-- Hook chaining (sequential or parallel)
-- File hash caching for performance
-- Command timeout support to prevent hanging hooks
-- Configuration validation with clear error messages
-- Notifications (Slack, Email, Webhook, Desktop)
-- Cross-platform support (Windows, Linux, macOS)
-- Built-in examples ready to use
+- **Your way:** write hooks in Python, or list commands in one file. Both run together.
+- **Only what matters:** a hook runs when files that match its patterns change.
+- **Safe with half-staged files:** what gets checked is what gets committed. Your unstaged lines are set aside and brought back.
+- **Hook chaining:** steps run in order, or side by side.
+- **Fast:** a step can remember the files that already passed, and a timeout stops one that hangs.
+- **Keeps what you have:** a hook that was there before goes on running, and comes back when you uninstall.
+- **Notifications:** desktop, Slack, email, or any webhook.
+- **The same on every system:** Windows, Linux, and macOS, with no shell scripts to write.
 
 ## Installation
 
 ```bash
-pip install githooklib
+pip install git+https://github.com/Noamshabat1/githooklib
 ```
+
+PyPI has an earlier version under the same name, so install this one from GitHub.
 
 ## Quick Start
 
-### 1. Create a Hook
+In your repository, run:
+
+```bash
+githooklib init
+```
+
+That's a working hook. It stops commits with merge conflicts, private keys, or very large files, and it adds a step for each tool your project already uses, such as Black, Ruff, or pytest. Now make it yours.
+
+### 1. Create a hook
 
 ```python
 # githooks/pre_commit.py
 from githooklib import GitHook, HookResult, GitHookContext
 
+
 class PreCommitHook(GitHook):
     @classmethod
     def get_hook_name(cls) -> str:
         return "pre-commit"
-    
+
     @classmethod
     def get_file_patterns(cls):
         return ["*.py"]  # Only run when Python files change
-    
+
     def execute(self, context: GitHookContext) -> HookResult:
         result = self.command_executor.run(["pytest", "-x"])
-        
+
         if not result.success:
-            return HookResult(
-                success=False,
-                message="Tests failed. Commit aborted.",
-                exit_code=1
-            )
-        
+            return HookResult(success=False, message=result.output)
+
         return HookResult(success=True, message="All tests passed!")
 ```
 
-### 2. Install the Hook
+A small hook can be a function:
 
-```bash
-githooklib install pre-commit
+```python
+# githooks/no_breakpoints.py
+from githooklib import fail, hook
+
+
+@hook("pre-commit", files="*.py", exclude="githooks/*")
+def no_breakpoints(context):
+    for file in context.files:
+        if "breakpoint()" in context.path(file).read_text(encoding="utf-8"):
+            return fail(f"{file} still has a breakpoint()")
 ```
 
-### 3. Use Built-in Examples
+### 2. Install the hook
 
 ```bash
-githooklib seed                    # List available examples
-githooklib seed pre_commit_black   # Seed an example
-githooklib install pre-commit      # Install it
+githooklib install
+```
+
+Every Python file in `githooks` is found by itself. After that you can change the files freely. Install again only when you add a different Git hook, such as `pre-push`.
+
+### 3. Use built-in examples
+
+```bash
+githooklib seed                    # See the examples
+githooklib seed pre_commit_black   # Copy one into githooks
+githooklib install
 ```
 
 ## CLI Commands
 
 ```bash
-githooklib init                    # Initialize with config file
-githooklib list                    # List available hooks
-githooklib show                    # Show installed hooks
-githooklib install <hook-name>     # Install a hook
-githooklib uninstall <hook-name>   # Uninstall a hook
-githooklib run <hook-name>         # Run a hook manually
-githooklib seed [example-name]     # Seed example hooks
-githooklib doctor                  # Diagnose setup issues
+githooklib init                    # Make a configuration file and install its hooks
+githooklib list                    # Show the hooks and their steps
+githooklib install [hook]          # Install one hook, or all of them
+githooklib uninstall [hook]        # Remove one, or all of them
+githooklib run <hook>              # Run a hook now, on the staged files
+githooklib seed [example]          # Add a ready hook
+githooklib doctor                  # Look for reasons why hooks wouldn't run
+```
+
+`run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, and `--no-cache`. On a build server, use `githooklib run pre-commit --all-files`.
+
+To leave steps out of one commit, name them:
+
+```bash
+GITHOOKLIB_SKIP=black,pytest git commit
 ```
 
 ## Configuration
 
-Create `.githooklib.yaml` in your project root:
+`.githooklib.yaml` in the top folder lists commands and checks. They run before the hooks in `githooks`.
 
 ```yaml
-hook_search_paths:
-  - githooks
+hooks:
+  pre-commit:
+    steps:
+      - use: merge-conflicts
 
-log_level: INFO  # Must be: TRACE, DEBUG, INFO, WARNING, ERROR, or CRITICAL
+      - run: black --quiet {files}
+        files: "*.py"
+        restage: true
 
-performance:
-  caching_enabled: true
-  parallel_execution: false
-  max_workers: 4  # Must be between 1 and 100
+      - run: npx eslint {files}
+        files: ["*.js", "*.ts"]
+        exclude: "vendor/**"
 
+  commit-msg:
+    steps:
+      - use: conventional-commit
+
+  pre-push:
+    steps:
+      - run: python -m pytest
+        files: "*.py"
+        timeout: 300
+```
+
+A step has one of these:
+
+| | |
+| --- | --- |
+| `run` | A command. `{files}` becomes the matching files, and `{args}` what Git gave the hook. It runs without a shell, so it works the same everywhere. |
+| `use` | A built-in check, or one of your own Python hooks by name. |
+
+And any of these:
+
+| | |
+| --- | --- |
+| `files`, `exclude` | Patterns. `*` matches any text, folders included, and `**/` matches any folders or none. |
+| `restage` | Put the step's changes to the files in the commit. Without it, a step that changes files stops the commit. |
+| `parallel` | Run beside the parallel steps next to it. |
+| `continue_on_failure` | Run the steps after this one even if it fails. The commit is still stopped. |
+| `cache` | Leave out files that passed before and haven't changed. |
+| `timeout` | Stop the step after this many seconds. |
+| `cwd` | Run the command in this folder. `{files}` then holds the files in it, as paths from there. |
+| `with` | Options for the check in `use`. |
+| `name` | What to call the step. |
+
+A mistake in the file stops the commit and says what to fix, so a typo never turns a check off.
+
+### Built-in checks
+
+| Check | Stops a commit with |
+| --- | --- |
+| `merge-conflicts` | conflict marks left in a file |
+| `private-keys` | an SSH, TLS, or PGP private key |
+| `large-files` | a file over 1000 KB. Change it with `with: {max_kb: 500}` |
+| `data-files` | a JSON, YAML, or TOML file that can't be read |
+| `conventional-commit` | a message that isn't like `fix: handle an empty reply`. For `commit-msg` |
+
+### Hook chaining
+
+Steps run in order and stop at the first failure. Parallel steps that follow each other run together, and `use` puts your Python hooks in the chain:
+
+```yaml
+hooks:
+  pre-commit:
+    steps:
+      - run: black --quiet {files}
+        files: "*.py"
+        restage: true
+
+      - run: flake8 {files}
+        files: "*.py"
+        cache: true
+        parallel: true
+
+      - use: no_breakpoints
+        parallel: true
+```
+
+### Notifications
+
+```yaml
 notifications:
-  enabled: false
-  on_failure: true
-  desktop:
-    enabled: true
-
-hooks:
-  pre-commit:
-    file_patterns: ["*.py"]
+  on_success: false
+  desktop: {}
+  slack:
+    webhook_url: $SLACK_WEBHOOK
+  webhook:
+    webhook_url: https://example.com/hooks
+  email:
+    smtp_server: smtp.example.com
+    smtp_username: me@example.com
+    smtp_password: $SMTP_PASSWORD
+    email_to: [team@example.com]
 ```
 
-**Configuration is validated automatically.** Invalid values will produce clear error messages:
-- `log_level` must be a valid logging level
-- `max_workers` must be between 1 and 100
-- `smtp_port` must be between 1 and 65535
-- Enabled notifications require their configuration (e.g., `smtp_server` for email)
-
-## Advanced: Hook Chaining
-
-```yaml
-hooks:
-  pre-commit:
-    chain:
-      enabled: true
-      chain:
-        - name: format
-          hook: black
-        - name: lint
-          hook: flake8
-          parallel: true
-        - name: test
-          command: ["pytest", "-x"]
-```
+A value such as `$SLACK_WEBHOOK` is read from that environment variable, so secrets stay out of the file. A notification that can't be sent never stops a commit.
 
 ## API Reference
 
-### GitHook Base Class
+### GitHook
 
-```python
-class MyHook(GitHook):
-    @classmethod
-    def get_hook_name(cls) -> str:
-        """Return hook name (e.g., 'pre-commit', 'pre-push')"""
-        return "pre-commit"
-    
-    @classmethod
-    def get_file_patterns(cls):
-        """Return file patterns or None to always run"""
-        return ["*.py"]
-    
-    def execute(self, context: GitHookContext) -> HookResult:
-        """Execute hook logic"""
-        # Use self.logger for logging
-        self.logger.info("Running my hook...")
-        
-        # Use self.command_executor to run commands with optional timeout
-        result = self.command_executor.run(
-            ["pytest", "-x"],
-            timeout=300  # Optional: timeout after 5 minutes
-        )
-        
-        if result.exit_code == 124:
-            return HookResult(
-                success=False,
-                message="Tests timed out!",
-                exit_code=1
-            )
-        
-        return HookResult(success=True, message="Success!")
-```
+| | |
+| --- | --- |
+| `get_hook_name()` | The Git hook, such as `pre-commit` or `pre-push`. |
+| `get_file_patterns()` | Patterns such as `["*.py"]`. Leave it out to always run. |
+| `execute(context)` | Do the work and return a `HookResult`. |
+| `self.command_executor` | `run([...], timeout=300)`, `python([...])`, and `python_module("black", [...])`. They return a result with `success`, `exit_code`, `stdout`, `stderr`, and `output`, and don't raise. |
+| `self.logger` | `info`, `success`, `warning`, `error`. Shown when the hook fails, or with `--verbose`. |
+
+A class can take options in `__init__`, and `@hook` functions can take them after `context`. Set them with `with` in the configuration.
 
 ### GitHookContext
 
-Provides context when a hook is executed:
-
-- `hook_name`: Name of the hook
-- `argv`: Command-line arguments
-- `project_root`: Path to project root
-- `stdin_lines`: Lines from stdin (for pre-push, commit-msg)
-- `get_changed_files()`: Get list of changed files
+| | |
+| --- | --- |
+| `files` | The changed files that match the hook's patterns and still exist. |
+| `get_changed_files()` | Every changed file, deleted ones included. |
+| `path(file)` | The full path of a file. |
+| `run(command, timeout=None)` | Run a command in the top folder. |
+| `commit_message`, `message_file` | For `commit-msg` and `prepare-commit-msg`. |
+| `hook_name`, `argv`, `stdin_lines`, `project_root` | What Git gave the hook. |
 
 ### HookResult
 
-Return value from `execute()`:
-
-- `success`: Whether the hook passed (bool)
-- `message`: Optional message to display (str)
-- `exit_code`: Exit code (0 for success, default from success)
+`HookResult(success, message=None, exit_code=0)`. `fail("why")` is short for a result that stops.
 
 ## Built-in Examples
 
-- `pre_commit_black` - Auto-format Python code with Black
-- `pre_commit_pytest` - Run pytest before commits
-- `pre_commit_flake8` - Lint Python code with flake8
-- `pre_commit_isort` - Sort Python imports with isort
-- `pre_push_coverage` - Check test coverage before push
-- `commit_msg_conventional` - Validate conventional commit messages
+- `pre_commit_black`: format with Black
+- `pre_commit_isort`: sort imports with isort
+- `pre_commit_flake8`: check with flake8
+- `pre_commit_pytest`: run the tests before a commit
+- `pre_push_coverage`: ask for a minimum of test coverage before a push
+- `commit_msg_conventional`: ask for conventional commit messages
 
 ## Troubleshooting
 
 ```bash
-# Diagnose issues
-githooklib doctor
-
-# Check what's installed
-githooklib show
-
-# Test hook manually with debug logging
-githooklib run pre-commit --debug
+githooklib doctor                     # What would keep hooks from running
+githooklib run pre-commit --verbose   # What every step printed
 ```
 
-## What's New in v1.0.2
+If a run is cut off by a crash or a power failure while your unstaged lines were set aside, a copy of them is in `.git/githooklib/unstaged`, and `doctor` tells you.
 
-### Configuration Validation
-All configuration values are now validated when loaded, providing clear error messages for invalid settings.
+## Coming from 1.x
 
-### Command Timeout Support
-Prevent hooks from hanging indefinitely by adding an optional timeout to command execution:
-
-```python
-result = self.command_executor.run(
-    ["long-running-command"],
-    timeout=300  # Timeout after 5 minutes
-)
-```
-
-### Improved Error Handling
-CLI commands now use a centralized decorator pattern for cleaner, more maintainable code.
+Your hooks and your configuration file go on working. Run `githooklib install` once. The [changelog](CHANGELOG.md) says what changed.
 
 ## Requirements
 
-- Python 3.8+
-- Git repository
+- Python 3.10 or newer
+- Git
 
-## License
+## Contributing
 
-See [LICENSE](LICENSE) file for details.
+```bash
+pip install -e ".[dev]"
+githooklib install
+python -m pytest
+```
 
-## Links
+A new built-in check is one file in `githooklib/checks`, and a new way to notify is one file in `githooklib/notifications`.
 
-- **Homepage**: https://github.com/Noamshabat1/githooklib
-- **Issues**: https://github.com/Noamshabat1/githooklib/issues
+## Credits
 
----
+Noam Shabat ([@Noamshabat1](https://github.com/Noamshabat1)) and [danielnachumdev](https://github.com/danielnachumdev) started githooklib together. This version is Noam's continuation.
 
-**Version:** 1.0.2  
-**Author:** Noam Shabat
+MIT licensed. See [LICENSE](LICENSE).

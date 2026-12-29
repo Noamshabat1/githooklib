@@ -1,8 +1,25 @@
-from .git_hook import *
-from .context import *
-from .command import *
-from .logger import *
-from .version import is_version_compatible, MINIMUM_COMPATIBLE_VERSION
-from .config import get_config, GithooklibConfig, ConfigLoader
+"""Git hooks from one file, or written in Python."""
 
-__version__ = "1.0.2"
+from .command import CommandExecutor, CommandResult
+from .context import GitHookContext
+from .git_hook import GitHook, HookResult, fail, hook
+from .logger import SUCCESS, TRACE, Logger, get_logger, setup_logging
+from .version import MINIMUM_COMPATIBLE_VERSION, __version__, is_version_compatible
+
+__all__ = [
+    "hook",
+    "fail",
+    "GitHook",
+    "GitHookContext",
+    "HookResult",
+    "CommandExecutor",
+    "CommandResult",
+    "Logger",
+    "get_logger",
+    "setup_logging",
+    "TRACE",
+    "SUCCESS",
+    "is_version_compatible",
+    "MINIMUM_COMPATIBLE_VERSION",
+    "__version__",
+]

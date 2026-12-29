@@ -1,60 +1,45 @@
 # Changelog
 
-All notable changes to githooklib will be documented in this file.
+## 2.0.0
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Rewritten from the ground up. Hooks and configuration files from 1.x go on working. Run `githooklib install` once to update the installed scripts.
 
-## [1.0.2] - 2026-01-15
+### Now works
 
-### Added
-- Configuration validation with `__post_init__` methods
-  - Validates `log_level` against allowed values
-  - Validates `max_workers` is between 1 and 100
-  - Validates `smtp_port` is within valid range (1-65535)
-  - Validates notification providers have required configuration when enabled
-  - Validates chain steps have either hook or command (not both)
-  - Validates `hook_search_paths` is not empty
-- Command timeout support
-  - Added `timeout` parameter to `CommandExecutor.run()` method
-  - Handles `subprocess.TimeoutExpired` exceptions gracefully
-  - Returns proper error codes (124) for timed-out commands
-  - Provides clear timeout error messages
+- `commit-msg` hooks get the commit message. In 1.0.2 the example refused every commit.
+- `pre-push` hooks get what Git sends, and are about the commits being pushed.
+- The settings file: chains, parallel steps, file patterns, search folders, and the cache were read and never used.
+- Two hooks for the same Git hook.
+- Subfolders, other worktrees, and file names with spaces or in any language.
+- Desktop notifications without setting up email too.
 
-### Changed
-- Refactored CLI error handling using `@require_hook_exists` decorator
-  - Eliminated ~40 lines of duplicated code across `run`, `install`, and `uninstall` methods
-  - Improved code maintainability and readability
-  - Centralized hook existence validation logic
-- Improved configuration validation to only check when notifications are globally enabled
+### Safer
 
-### Fixed
-- Windows Unicode encoding issues with console output
-- Import errors in `project_root_gateway.py` and `__main__.py`
+- Unstaged changes never end up in a commit when a formatter stages a file.
+- A hook that was there before is kept and runs first. `install` used to overwrite it, and `uninstall` used to delete it.
+- A mistake in the settings file, or in a hook file, stops the commit and says what is wrong.
+- Text from tools can no longer reach PowerShell or AppleScript as code.
 
-## [1.0.1] - 2026-01-15
+### New
 
-### Fixed
-- Windows Unicode encoding issues with emoji characters in console output
-- Import errors: `GithooklibException` case mismatch
-- Import errors: `FireGetResultMock` incorrect path
-- E2E test failures related to console output format changes
-- Unit test failures related to error output redirection
+- `githooklib init` makes a working hook, with steps for the tools the project uses.
+- Steps with `run` and `use`, five built-in checks, `restage`, `exclude`, `cwd`, and `with`.
+- `@hook` for a hook that is one function.
+- `run --all-files` and `--files`, and `GITHOOKLIB_SKIP`.
+- Hooks find the tools of the project's virtual environment, also from an editor.
 
 ### Changed
-- Updated console system to use platform-specific symbols on Windows
 
-## [1.0.0] - 2026-01-15
+- Python 3.10 is the oldest version. 1.0.2 said 3.8 and didn't start there.
+- PyYAML is the only dependency on Python 3.11 and newer.
+- What a hook prints is shown when it fails, or with `--verbose`.
+- A step that changes files and doesn't stage them stops the commit.
+- An example whose tool isn't installed stops the commit. It used to pass without checking.
+- `file_patterns` under a Git hook in the settings file now does what it says.
+- The settings file is looked for in the repository's top folder only.
+- Server hooks such as `pre-receive` are no longer listed. They never ran.
+- Only names imported from `githooklib`, `githooklib.command`, `githooklib.context`, `githooklib.git_hook`, and `githooklib.logger` are for others to use. The rest of the inside is new.
 
-### Added
-- Initial release of githooklib
-- Git hook framework with automatic discovery
-- CLI commands: `list`, `show`, `install`, `uninstall`, `run`, `seed`, `doctor`, `status`, `init`
-- File pattern matching for conditional hook execution
-- Hook chaining (sequential and parallel)
-- File hash caching for performance
-- Multi-provider notifications (Slack, Email, Webhook, Desktop)
-- Cross-platform support (Windows, Linux, macOS)
-- Rich CLI with colored output and progress bars
-- YAML/TOML configuration support
-- Built-in example hooks
+## 1.0.2, 1.0.1, 1.0.0 - January 15, 2026
+
+File patterns, command timeouts, six example hooks, and settings for chains, caching, and notifications.

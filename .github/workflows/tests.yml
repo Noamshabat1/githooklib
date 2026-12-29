@@ -1,0 +1,48 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.system }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.system }}-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu, windows, macos]
+        python: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --editable ".[dev]"
+      - run: git --version
+      - run: python -m pytest --durations=10
+
+  checks:
+    name: Its own hooks, and a clean install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --editable ".[dev]"
+      - run: githooklib run pre-commit --all-files
+      - name: Install it as anyone would, and use it
+        run: |
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/pip" install .
+          mkdir "$RUNNER_TEMP/project" && cd "$RUNNER_TEMP/project"
+          git init
+          "$RUNNER_TEMP/clean/bin/githooklib" init
+          "$RUNNER_TEMP/clean/bin/githooklib" seed
+          "$RUNNER_TEMP/clean/bin/githooklib" doctor

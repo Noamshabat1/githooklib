@@ -1,521 +1,248 @@
+"""The ``githooklib`` command."""
+
+from __future__ import annotations
+
+import argparse
+import signal
 import sys
-from typing import Optional, Callable, Any
-from functools import wraps
+from collections.abc import Callable, Sequence
 
-from .api import API
-from .constants import EXIT_SUCCESS, EXIT_FAILURE
-from .logger import get_logger
-from .ui import get_console
-from .ui_messages import (
-    UI_MESSAGE_AVAILABLE_HOOKS_HEADER,
-    UI_MESSAGE_NO_HOOKS_FOUND,
-    UI_MESSAGE_INSTALLED_HOOKS_HEADER,
-    UI_MESSAGE_NOT_IN_GIT_REPOSITORY,
-    UI_MESSAGE_NO_HOOKS_DIRECTORY_FOUND,
-    UI_MESSAGE_NO_HOOKS_INSTALLED,
-    UI_MESSAGE_AVAILABLE_EXAMPLE_HOOKS_HEADER,
-    UI_MESSAGE_NO_EXAMPLE_HOOKS_AVAILABLE,
-    UI_MESSAGE_ERROR_PREFIX,
-    UI_MESSAGE_HOOK_SOURCE_GITHOOKLIB,
-    UI_MESSAGE_HOOK_SOURCE_EXTERNAL,
-    UI_MESSAGE_EXAMPLE_NOT_FOUND_PREFIX,
-    UI_MESSAGE_EXAMPLE_NOT_FOUND_SUFFIX,
-    UI_MESSAGE_EXAMPLE_ALREADY_EXISTS_PREFIX,
-    UI_MESSAGE_EXAMPLE_ALREADY_EXISTS_SUFFIX,
-    UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PREFIX,
-    UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PROJECT_ROOT_NOT_FOUND,
-    UI_MESSAGE_ERROR_SEEDING_EXAMPLE_PREFIX,
-)
+from .exceptions import GithooklibException
+from .git import Git, forget_inherited_location
+from .names import HOOK_NAMES, HOOKS_WITH_STDIN
+from .output import Terminal, prepare_streams
+from .version import __version__
 
-logger = get_logger()
-console = get_console()
+INTERRUPTED = 130
+
+# What 1.x called these commands.
+_OLD_NAMES = {"show": "list", "status": "list", "enable": "install", "disable": "uninstall"}
 
 
-def print_error(message: str) -> None:
-    console.print_error(f"{UI_MESSAGE_ERROR_PREFIX}{message}")
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Run the command and return its exit code."""
+    prepare_streams()
+    words = _modern(list(sys.argv[1:] if arguments is None else arguments))
+    terminal = Terminal()
+    options = _parser().parse_args(words)
+    if options.command is None:
+        _parser().print_help()
+        return 0
+    _treat_every_stop_like_ctrl_c()
+    try:
+        handler: Callable[[argparse.Namespace, Terminal], int] = options.handler
+        return handler(options, terminal)
+    except GithooklibException as error:
+        print(f"githooklib: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+        return INTERRUPTED
 
 
-def require_hook_exists(func: Callable[..., int]) -> Callable[..., int]:
-    """Decorator to validate hook existence before executing hook-related commands.
-    
-    This decorator reduces code duplication by extracting the common pattern of:
-    1. Checking if a hook exists
-    2. Logging and displaying appropriate error messages if not
-    3. Returning EXIT_FAILURE on validation failure
-    
-    The decorated function should have 'hook_name' as its first parameter after 'self'.
-    """
-    @wraps(func)
-    def wrapper(self: "CLI", hook_name: str, *args: Any, **kwargs: Any) -> int:
-        try:
-            if not self._api.check_hook_exists(hook_name):
-                error_msg = self._api.get_hook_not_found_error_message(hook_name)
-                print_error(error_msg)
-                logger.warning("Hook '%s' does not exist", hook_name)
-                logger.debug("Hook '%s' not found, cannot execute %s", hook_name, func.__name__)
-                return EXIT_FAILURE
-            return func(self, hook_name, *args, **kwargs)
-        except Exception as e:
-            logger.error("Error checking hook '%s': %s", hook_name, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(str(e))
-            return EXIT_FAILURE
-    return wrapper
+def _init(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .config import CONFIG_NAMES, find_config
+    from .starter import starter_config, tools_used_in
+
+    git = Git.find()
+    file = find_config(git.root)
+    if file:
+        terminal.line(f"{file.name} is already here, so it was left as it is.")
+    else:
+        file = git.root / CONFIG_NAMES[0]
+        tools = tools_used_in(git.root)
+        file.write_text(starter_config(tools), encoding="utf-8", newline="\n")
+        terminal.line(f"Made {file.name}. Your checks go there.")
+        if tools:
+            names = ", ".join(tool.name for tool in tools)
+            terminal.line(f"It has a step for each tool this project uses: {names}.")
+    return _install(options, terminal)
 
 
-class CLI:
-    """Command-line interface for githooklib.
+def _install(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .installer import Installer
+    from .project import Project
 
-    This class provides a command-line interface for managing Git hooks in Python
-    projects. It enables discovery, installation, uninstallation, and execution of
-    Git hooks defined in the project. Hooks are automatically discovered from the
-    'githooks' directory or project root.
-
-    When running commands manually, you may add a --debug flag to see additional
-    logging information.
-    """
-
-    def __init__(self) -> None:
-        logger.trace("Initializing CLI")
-        self._api = API()
-
-    def list(self) -> None:
-        """List all available hooks in the project.
-
-        You may add a --debug flag to see additional logging information.
-        """
-        try:
-            hook_names = self._api.list_available_hook_names()
-        except ValueError as e:
-            logger.error("%s%s", UI_MESSAGE_ERROR_PREFIX, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(str(e))
-            return
-
-        if not hook_names:
-            logger.error(UI_MESSAGE_NO_HOOKS_FOUND)
-            logger.debug("No hooks found in project")
-            console.print_error(UI_MESSAGE_NO_HOOKS_FOUND)
-            return
-
-        console.print_info(UI_MESSAGE_AVAILABLE_HOOKS_HEADER)
-        for hook_name in hook_names:
-            console.print(f"  • {hook_name}")
-
-    def show(self) -> None:
-        """Show all installed git hooks and their installation source.
-
-        You may add a --debug flag to see additional logging information.
-        """
-        logger.debug("Executing show command")
-        context = self._api.get_installed_hooks_with_context()
-
-        if not context.installed_hooks:
-            if not context.git_root:
-                logger.error(UI_MESSAGE_NOT_IN_GIT_REPOSITORY)
-                logger.debug("Not in a git repository")
-            elif not context.hooks_dir_exists:
-                logger.error(UI_MESSAGE_NO_HOOKS_DIRECTORY_FOUND)
-                logger.debug("Hooks directory does not exist")
-            else:
-                logger.error(UI_MESSAGE_NO_HOOKS_INSTALLED)
-                logger.debug("No hooks installed")
-            return
-
-        logger.debug("Displaying %d installed hooks", len(context.installed_hooks))
-        logger.trace("Installed hooks: %s", context.installed_hooks)
-        console.print_info(UI_MESSAGE_INSTALLED_HOOKS_HEADER)
-        
-        rows = []
-        for hook_name, installed_via_tool in sorted(context.installed_hooks.items()):
-            source = (
-                UI_MESSAGE_HOOK_SOURCE_GITHOOKLIB
-                if installed_via_tool
-                else UI_MESSAGE_HOOK_SOURCE_EXTERNAL
-            )
-            logger.trace("Hook '%s' source: %s", hook_name, source)
-            rows.append([hook_name, source])
-        
-        console.print_table(["Hook Name", "Source"], rows)
-
-    @require_hook_exists
-    def run(self, hook_name: str) -> int:
-        """Run a hook manually for testing purposes.
-
-        You may add a --debug flag to see additional logging information.
-
-        Args:
-            hook_name: Name of the hook to run
-
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing run command for hook '%s'", hook_name)
-        try:
-            exit_code = self._api.run_hook_by_name(hook_name)
-            return exit_code
-        except ValueError as e:
-            logger.error("Error running hook '%s': %s", hook_name, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(str(e))
-            return EXIT_FAILURE
-
-    @require_hook_exists
-    def install(self, hook_name: str) -> int:
-        """Install a hook to .git/hooks/.
-
-        You may add a --debug flag to see additional logging information.
-
-        Args:
-            hook_name: Name of the hook to install
-
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing install command for hook '%s'", hook_name)
-        try:
-            logger.debug("Installing hook '%s'", hook_name)
-            success = self._api.install_hook_by_name(hook_name)
-            if success:
-                logger.success("Installed hook '%s'", hook_name)
-                logger.debug("Hook '%s' installation completed successfully", hook_name)
-            else:
-                logger.warning("Failed to install hook '%s'", hook_name)
-                logger.debug("Hook '%s' installation failed", hook_name)
-            return EXIT_SUCCESS if success else EXIT_FAILURE
-        except Exception as e:
-            logger.error("Error installing hook '%s': %s", hook_name, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(str(e))
-            return EXIT_FAILURE
-
-    @require_hook_exists
-    def uninstall(self, hook_name: str) -> int:
-        """Uninstall a hook from .git/hooks/.
-
-        You may add a --debug flag to see additional logging information.
-
-        Args:
-            hook_name: Name of the hook to uninstall
-
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing uninstall command for hook '%s'", hook_name)
-        try:
-            logger.debug("Uninstalling hook '%s'", hook_name)
-            success = self._api.uninstall_hook_by_name(hook_name)
-            if success:
-                logger.info("Successfully uninstalled hook '%s'", hook_name)
-                logger.debug(
-                    "Hook '%s' uninstallation completed successfully", hook_name
-                )
-            else:
-                logger.warning("Failed to uninstall hook '%s'", hook_name)
-                logger.debug("Hook '%s' uninstallation failed", hook_name)
-            return EXIT_SUCCESS if success else EXIT_FAILURE
-        except ValueError as e:
-            logger.error("Error uninstalling hook '%s': %s", hook_name, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(str(e))
-            return EXIT_FAILURE
-
-    def seed(self, example_name: Optional[str] = None) -> int:
-        """Seed an example hook from the examples folder to githooks/.
-
-        If no example_name is provided, lists all available examples.
-
-        You may add a --debug flag to see additional logging information.
-
-        Args:
-            example_name: Name of the example to seed (filename without .py extension)
-
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug(
-            "Executing seed command%s",
-            f" for example '{example_name}'" if example_name else "",
-        )
-        if example_name is None:
-            logger.debug("No example name provided, listing available examples")
-            available_examples = self._api.list_available_example_names()
-            if not available_examples:
-                logger.error(UI_MESSAGE_NO_EXAMPLE_HOOKS_AVAILABLE)
-                logger.debug("No examples available")
-                return EXIT_FAILURE
-            logger.debug("Displaying %d available examples", len(available_examples))
-            console.print_info(UI_MESSAGE_AVAILABLE_EXAMPLE_HOOKS_HEADER)
-            for example in available_examples:
-                console.print(f"  • {example}")
-            return EXIT_SUCCESS
-
-        try:
-            logger.debug("Seeding example '%s' to project", example_name)
-            success = self._api.seed_example_hook_to_project(example_name)
-            if success:
-                logger.info(
-                    "Successfully seeded example '%s' to githooks/", example_name
-                )
-                logger.debug(
-                    "Example '%s' seeding completed successfully", example_name
-                )
-                return EXIT_SUCCESS
-
-            logger.warning("Failed to seed example '%s'", example_name)
-            logger.debug("Getting failure details for example '%s'", example_name)
-            failure_details = self._api.get_seed_failure_details(example_name)
-
-            if failure_details.example_not_found:
-                logger.warning(
-                    "Example '%s' not found. Available: %s",
-                    example_name,
-                    failure_details.available_examples,
-                )
-                logger.debug(
-                    "Example '%s' not found in available examples", example_name
-                )
-                print_error(
-                    f"{UI_MESSAGE_EXAMPLE_NOT_FOUND_PREFIX}"
-                    f"{example_name}"
-                    f"{UI_MESSAGE_EXAMPLE_NOT_FOUND_SUFFIX}"
-                    f"{', '.join(failure_details.available_examples)}"
-                )
-                return EXIT_FAILURE
-
-            if failure_details.project_root_not_found:
-                logger.warning("Project root not found for example '%s'", example_name)
-                logger.debug(
-                    "Project root not found, cannot seed example '%s'", example_name
-                )
-                print_error(
-                    f"{UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PREFIX}"
-                    f"{example_name}"
-                    f"{UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PROJECT_ROOT_NOT_FOUND}"
-                )
-                return EXIT_FAILURE
-
-            if failure_details.target_hook_already_exists:
-                target_path = failure_details.target_hook_path
-                logger.warning(
-                    "Example '%s' already exists at %s", example_name, target_path
-                )
-                logger.debug("Target hook already exists at %s", target_path)
-                if target_path:
-                    print_error(
-                        f"{UI_MESSAGE_EXAMPLE_ALREADY_EXISTS_PREFIX}"
-                        f"{example_name}"
-                        f"{UI_MESSAGE_EXAMPLE_ALREADY_EXISTS_SUFFIX}"
-                        f"{target_path}"
-                    )
-                return EXIT_FAILURE
-
-            logger.warning(
-                "Failed to seed example '%s'. Project root not found.", example_name
-            )
-            logger.debug(
-                "Unknown failure reason for seeding example '%s'", example_name
-            )
-            print_error(
-                f"{UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PREFIX}"
-                f"{example_name}"
-                f"{UI_MESSAGE_FAILED_TO_SEED_EXAMPLE_PROJECT_ROOT_NOT_FOUND}"
-            )
-            return EXIT_FAILURE
-        except Exception as e:  # pylint: disable=broad-exception-caught
-            logger.error("Error seeding example '%s': %s", example_name, e)
-            logger.trace("Exception details: %s", e, exc_info=True)
-            print_error(f"{UI_MESSAGE_ERROR_SEEDING_EXAMPLE_PREFIX}{e}")
-            return EXIT_FAILURE
-    
-    def init(self, config_format: str = "yaml") -> int:
-        """Initialize githooklib in the current project with a configuration file.
-        
-        You may add a --debug flag to see additional logging information.
-        
-        Args:
-            config_format: Configuration file format ('yaml' or 'toml'). Defaults to 'yaml'.
-        
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing init command with format: %s", config_format)
-        
-        from pathlib import Path
-        from .config import ConfigLoader
-        from .gateways import ProjectRootGateway
-        
-        project_root = ProjectRootGateway.find_project_root()
-        if not project_root:
-            project_root = Path.cwd()
-        
-        if config_format == "yaml":
-            config_file = project_root / ".githooklib.yaml"
-        elif config_format == "toml":
-            config_file = project_root / ".githooklib.toml"
-        else:
-            console.print_error(f"Invalid config format: {config_format}")
-            logger.error("Invalid config format: %s", config_format)
-            return EXIT_FAILURE
-        
-        if config_file.exists():
-            console.print_warning(f"Configuration file already exists: {config_file}")
-            logger.warning("Config file already exists: %s", config_file)
-            return EXIT_FAILURE
-        
-        success = ConfigLoader.create_default_config_file(config_file)
-        
-        if success:
-            console.print_success(f"Created configuration file: {config_file}")
-            logger.success("Config file created: %s", config_file)
-            return EXIT_SUCCESS
-        else:
-            console.print_error(f"Failed to create configuration file: {config_file}")
-            logger.error("Failed to create config file: %s", config_file)
-            return EXIT_FAILURE
-    
-    def doctor(self) -> int:
-        """Diagnose potential issues with githooklib setup.
-        
-        Checks:
-        - Git repository status
-        - Project root detection
-        - Hook discovery
-        - Configuration file
-        - Dependencies
-        
-        You may add a --debug flag to see additional logging information.
-        
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing doctor command")
-        from pathlib import Path
-        from .gateways import ProjectRootGateway, GitGateway
-        from .config import ConfigLoader
-        
-        console.print_info("Running githooklib diagnostics...")
-        print()
-        
-        issues_found = 0
-        
-        git_gateway = GitGateway()
-        git_root = git_gateway.get_git_root_path()
-        if git_root:
-            console.print_success(f"Git repository found: {git_root}")
-        else:
-            console.print_error("Not in a git repository")
-            issues_found += 1
-        
-        project_root = ProjectRootGateway.find_project_root()
-        if project_root:
-            console.print_success(f"Project root found: {project_root}")
-        else:
-            console.print_warning("Project root not found (using current directory)")
-            project_root = Path.cwd()
-        
-        config_file = ConfigLoader.find_config_file()
-        if config_file:
-            console.print_success(f"Configuration file found: {config_file}")
-        else:
-            console.print_info("No configuration file (using defaults)")
-        
-        try:
-            hook_names = self._api.list_available_hook_names()
-            if hook_names:
-                console.print_success(f"Found {len(hook_names)} hook(s): {', '.join(hook_names)}")
-            else:
-                console.print_warning("No hooks found in project")
-        except Exception as e:
-            console.print_error(f"Error discovering hooks: {e}")
-            issues_found += 1
-        
-        try:
-            import yaml
-            console.print_success("PyYAML is installed")
-        except ImportError:
-            console.print_warning("PyYAML not installed (YAML config files not supported)")
-        
-        try:
-            import colorama
-            console.print_success("Colorama is installed")
-        except ImportError:
-            console.print_info("Colorama not installed (colored output disabled)")
-        
-        try:
-            import rich
-            console.print_success("Rich is installed")
-        except ImportError:
-            console.print_info("Rich not installed (enhanced output disabled)")
-        
-        print()
-        if issues_found == 0:
-            console.print_success("No issues found!")
-            return EXIT_SUCCESS
-        else:
-            console.print_warning(f"Found {issues_found} issue(s)")
-            return EXIT_FAILURE
-    
-    def status(self) -> int:
-        """Show detailed status of hooks and recent execution.
-        
-        You may add a --debug flag to see additional logging information.
-        
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing status command")
-        
-        console.print_info("Hook Status")
-        print()
-        
-        context = self._api.get_installed_hooks_with_context()
-        
-        if not context.installed_hooks:
-            console.print_warning("No hooks installed")
-            return EXIT_SUCCESS
-        
-        rows = []
-        for hook_name, installed_via_tool in sorted(context.installed_hooks.items()):
-            source = "githooklib" if installed_via_tool else "external"
-            status = "✓ Installed"
-            rows.append([hook_name, source, status])
-        
-        console.print_table(["Hook", "Source", "Status"], rows)
-        
-        return EXIT_SUCCESS
-    
-    def enable(self, hook_name: str) -> int:
-        """Enable a previously disabled hook.
-        
-        You may add a --debug flag to see additional logging information.
-        
-        Args:
-            hook_name: Name of the hook to enable
-        
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing enable command for hook '%s'", hook_name)
-        console.print_info(f"Enabling hook: {hook_name}")
-        
-        return self.install(hook_name)
-    
-    def disable(self, hook_name: str) -> int:
-        """Disable a hook without uninstalling it.
-        
-        You may add a --debug flag to see additional logging information.
-        
-        Args:
-            hook_name: Name of the hook to disable
-        
-        Returns:
-            Exit code (0 for success, 1 for failure)
-        """
-        logger.debug("Executing disable command for hook '%s'", hook_name)
-        console.print_info(f"Disabling hook: {hook_name}")
-        
-        return self.uninstall(hook_name)
+    project = Project.open()
+    defined = project.hooks()
+    hooks = getattr(options, "hooks", None) or defined
+    if not hooks:
+        raise GithooklibException("There are no hooks to install yet. Run `githooklib init`.")
+    installer = Installer(project.git)
+    for hook in hooks:
+        installer.install(hook)
+        text = f"Installed {hook}."
+        if installer.runs_earlier_hook(hook):
+            text += " The hook that was there is kept, and runs first."
+        if hook not in defined:
+            text += " It has no steps yet, so it does nothing."
+        terminal.line(text)
+    return 0
 
 
-__all__ = ["CLI"]
+def _uninstall(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .installer import Installer
+
+    installer = Installer(Git.find())
+    hooks = options.hooks or installer.installed()
+    if not hooks:
+        terminal.line("No hooks from githooklib are installed here.")
+    for hook in hooks:
+        restored = installer.runs_earlier_hook(hook)
+        installer.uninstall(hook)
+        terminal.line(f"Removed {hook}." + (" The one before it is back." if restored else ""))
+    return 0
+
+
+def _run(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .project import Project
+    from .runner import RunOptions
+
+    project = Project.open()
+    files = project.git.tracked() if options.all_files else _relative(project.git, options.files)
+    run_options = RunOptions(by_hand=True, verbose=options.verbose, use_cache=not options.no_cache)
+    return project.run_by_hand(options.hook, options.arguments, files, terminal, run_options)
+
+
+def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .project import Project
+
+    git = Git.find()
+    forget_inherited_location(git)
+    lines: list[str] = []
+    if options.hook in HOOKS_WITH_STDIN:
+        lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
+    return Project.open().run_from_git(options.hook, options.arguments, lines, terminal)
+
+
+def _list(_options: argparse.Namespace, terminal: Terminal) -> int:
+    from .installer import Installer
+    from .project import Project
+
+    project = Project.open()
+    installer = Installer(project.git)
+    hooks = list(dict.fromkeys([*project.hooks(), *installer.installed()]))
+    if not hooks:
+        terminal.line("No hooks yet. Run `githooklib init` to start.")
+    for hook in hooks:
+        terminal.line(f"{hook} ({installer.state(hook).value})", "bold")
+        if installer.runs_earlier_hook(hook):
+            terminal.line("  the hook that was here before")
+        for step in project.steps(hook):
+            about = f"  {', '.join(step.files)}" if step.files else ""
+            terminal.line(f"  {step.name}{about}")
+    return 0
+
+
+def _seed(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .config import load_config
+    from .seeding import examples, seed
+
+    if options.example is None:
+        known = examples()
+        width = max(map(len, known))
+        for name, summary in known.items():
+            terminal.line(f"{name:<{width}}  {summary}")
+        return 0
+    root = Git.find().root
+    file = seed(options.example, root / load_config(root).hook_search_paths[0])
+    terminal.line(f"Added {file.relative_to(root).as_posix()}. It's yours to change.")
+    terminal.line("To install it, run: githooklib install")
+    return 0
+
+
+def _doctor(_options: argparse.Namespace, terminal: Terminal) -> int:
+    from .doctor import examine
+
+    problems = 0
+    for finding in examine():
+        terminal.line(f"{'ok     ' if finding.fine else 'problem'}  {finding.text}")
+        if not finding.fine:
+            problems += 1
+            terminal.line(f"         {finding.fix}")
+    return 1 if problems else 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="githooklib", description="Git hooks from one file, or written in Python."
+    )
+    parser.add_argument("--version", action="version", version=f"githooklib {__version__}")
+    commands = parser.add_subparsers(dest="command", metavar="command")
+
+    def add(name: str, handler: Callable[..., int], text: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=text, description=text)
+        command.set_defaults(handler=handler)
+        return command
+
+    add("init", _init, "Make a configuration file and install its hooks.")
+    command = add("install", _install, "Install hooks, or all of them when none is named.")
+    command.add_argument("hooks", nargs="*", metavar="hook")
+    command = add("uninstall", _uninstall, "Remove hooks, or all of them when none is named.")
+    command.add_argument("hooks", nargs="*", metavar="hook")
+
+    command = add("run", _run, "Run a hook now, on the staged files.")
+    command.add_argument("hook", metavar="hook")
+    chosen = command.add_mutually_exclusive_group()
+    chosen.add_argument("--all-files", action="store_true", help="check every tracked file")
+    chosen.add_argument("--files", nargs="+", metavar="file", help="check only these files")
+    command.add_argument("--no-cache", action="store_true", help="check files that already passed")
+    command.add_argument(
+        "-v",
+        "--verbose",
+        "--debug",
+        "--trace",
+        action="store_true",
+        help="show what every step printed",
+    )
+    command.add_argument("arguments", nargs="*", help="what Git would give the hook, after --")
+
+    command = add("seed", _seed, "Add a ready hook, or see which ones there are.")
+    command.add_argument("example", nargs="?")
+
+    add("list", _list, "Show the hooks and their steps.")
+    add("doctor", _doctor, "Look for reasons why hooks wouldn't run.")
+
+    # Git runs this one, through the installed script, so it stays out of the help.
+    command = commands.add_parser("hook")
+    command.set_defaults(handler=_hook)
+    command.add_argument("hook", choices=HOOK_NAMES)
+    command.add_argument("arguments", nargs=argparse.REMAINDER)
+    return parser
+
+
+def _modern(words: list[str]) -> list[str]:
+    """Accept the names and the order of options that worked in 1.x."""
+    if words and words[0] in _OLD_NAMES:
+        words = [_OLD_NAMES[words[0]], *words[1:]]
+    return words
+
+
+def _relative(git: Git, files: Sequence[str] | None) -> list[str] | None:
+    """Turn paths typed in any folder into paths from the repository's top folder."""
+    if files is None:
+        return None
+    from pathlib import Path
+
+    root = git.root.resolve()
+    paths = [Path(file).resolve() for file in files]
+    for path, typed in zip(paths, files, strict=True):
+        if not path.is_file():
+            raise GithooklibException(f"There is no file {typed}.")
+        if not path.is_relative_to(root):
+            raise GithooklibException(f"{typed} isn't in this repository.")
+    return [path.relative_to(root).as_posix() for path in paths]
+
+
+def _treat_every_stop_like_ctrl_c() -> None:
+    """Make a closed terminal or a polite kill put files back too, as Ctrl+C does."""
+
+    def stop(_number: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
+
+
+__all__ = ["main"]

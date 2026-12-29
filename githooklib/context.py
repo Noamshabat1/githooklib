@@ -1,120 +1,90 @@
+"""What a hook knows about the Git operation it runs in."""
+
+from __future__ import annotations
+
 import sys
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import List, Optional, Tuple
 
-from .constants import HOOKS_WITH_STDIN
-from .gateways import ProjectRootGateway, GitGateway
-from .logger import get_logger
+from .command import CommandExecutor, CommandResult
+from .names import HOOKS_WITH_STDIN
+from .patterns import select
 
-logger = get_logger()
+_SCISSORS = "# ------------------------ >8 ------------------------"
 
 
 @dataclass
 class GitHookContext:
+    """The Git operation a hook runs in.
+
+    Attributes:
+        hook_name: the Git hook, such as ``pre-commit``.
+        argv: the hook's name, then the arguments Git gave it.
+        project_root: the repository's top folder.
+        stdin_lines: the lines Git sent, for the hooks that get any (``pre-push``).
+        files: the existing files to check: changed, and fitting this hook's own patterns.
+        changed_files: every changed file, deleted ones included.
+    """
+
     hook_name: str
-    argv: List[str]
-    project_root: Path = field(default_factory=ProjectRootGateway.find_project_root)
-    stdin_lines: List[str] = field(default_factory=list)
+    argv: list[str]
+    project_root: Path = field(default_factory=Path.cwd)
+    stdin_lines: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    changed_files: list[str] = field(default_factory=list)
 
-    def get_changed_files(self) -> List[str]:
-        git_gateway = GitGateway()
+    @property
+    def args(self) -> list[str]:
+        """The arguments Git gave the hook."""
+        return self.argv[1:]
 
-        if self.hook_name == "pre-push" and self.stdin_lines:
-            remote_ref, local_ref = self._parse_pre_push_refs_from_stdin()
-            if remote_ref and local_ref:
-                logger.trace(
-                    "Getting diff files between refs: remote_ref=%s, local_ref=%s",
-                    remote_ref,
-                    local_ref,
-                )
-                files = git_gateway.get_diff_files_between_refs(remote_ref, local_ref)
-                logger.trace("Found %d diff files between refs", len(files))
-                return files
+    @property
+    def message_file(self) -> Path:
+        """The file with the commit message, for the hooks about messages."""
+        if self.args:
+            return self.project_root / self.args[0]
+        from .git import Git
 
-        logger.trace("Getting cached index files")
-        files = git_gateway.get_cached_index_files()
-        if files:
-            logger.trace("Found %d cached index files", len(files))
-            return files
+        return Git.find(self.project_root).git_dir / "COMMIT_EDITMSG"
 
-        logger.trace("No cached index files, getting all modified files")
-        files = git_gateway.get_all_modified_files()
-        logger.trace("Found %d modified files", len(files))
-        return files
+    @property
+    def commit_message(self) -> str:
+        """The commit message, without the comment lines Git removes from it."""
+        text = self.message_file.read_text(encoding="utf-8", errors="replace")
+        lines = text.split(_SCISSORS)[0].splitlines()
+        return "\n".join(line for line in lines if not line.startswith("#")).strip()
 
-    def _parse_pre_push_refs_from_stdin(self) -> Tuple[Optional[str], Optional[str]]:
-        logger.trace("Parsing pre-push refs from stdin_lines")
-        if not self.stdin_lines:
-            logger.trace("No stdin lines to parse, returning None for both refs")
-            return None, None
+    def get_changed_files(self) -> list[str]:
+        """Return every changed file, deleted ones included."""
+        return list(self.changed_files)
 
-        remote_ref = None
-        local_ref = None
+    def path(self, file: str) -> Path:
+        """Return the full path of one of ``files``."""
+        return self.project_root / file
 
-        for line in self.stdin_lines:
-            if line.strip():
-                parts = line.strip().split()
-                if len(parts) >= 4:
-                    local_ref_part = parts[0]
-                    remote_ref_part = parts[2]
-                    logger.trace(
-                        "Parsed refs from line: local=%s, remote=%s",
-                        local_ref_part,
-                        remote_ref_part,
-                    )
-                    if not local_ref:
-                        local_ref = local_ref_part
-                    if not remote_ref:
-                        remote_ref = remote_ref_part
-                    break
+    def run(self, command: str | Sequence[str], timeout: float | None = None) -> CommandResult:
+        """Run a command in the repository's top folder and return its result."""
+        return CommandExecutor().run(command, cwd=self.project_root, timeout=timeout)
 
-        logger.trace(
-            "Final parsed refs: remote_ref=%s, local_ref=%s", remote_ref, local_ref
-        )
-        return remote_ref, local_ref
+    def narrowed(self, files: Sequence[str], exclude: Sequence[str]) -> GitHookContext:
+        """Return the same context with only the files that fit the patterns."""
+        return replace(self, files=select(self.files, files, exclude))
 
     @classmethod
-    def from_argv(cls, hook_name: str) -> "GitHookContext":
-        logger.debug("Creating GitHookContext from argv for hook '%s'", hook_name)
-        logger.trace("sys.argv: %s", sys.argv)
-        stdin_lines: List[str] = []
+    def from_argv(cls, hook_name: str) -> GitHookContext:
+        """Build the context for a hook file that is run directly, as ``python my_hook.py``."""
+        from .changes import changed_files, existing
+        from .git import Git
 
-        is_manual_run = "run" in sys.argv
-        if hook_name in HOOKS_WITH_STDIN and not is_manual_run:
-            logger.trace("Reading stdin for hook '%s'", hook_name)
-            stdin_lines = cls._read_stdin_lines()
-            logger.trace("Read %d lines from stdin", len(stdin_lines))
-
-        context = cls(
-            hook_name=hook_name,
-            argv=sys.argv,
-            stdin_lines=stdin_lines,
-        )
-        logger.trace(
-            "GitHookContext created: hook_name=%s, project_root=%s, stdin_lines_count=%d",
-            context.hook_name,
-            context.project_root,
-            len(context.stdin_lines),
-        )
+        git = Git.find()
+        lines: list[str] = []
+        if hook_name in HOOKS_WITH_STDIN and not sys.stdin.isatty():
+            lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
+        context = cls(hook_name, sys.argv, git.root, lines)
+        context.changed_files = changed_files(git, context, by_hand=not lines)
+        context.files = existing(git.root, context.changed_files)
         return context
-
-    @staticmethod
-    def _read_stdin_lines() -> List[str]:
-        logger.trace("Reading stdin lines")
-        try:
-            stdin_content = sys.stdin.read().strip()
-            logger.trace("Stdin content length: %d characters", len(stdin_content))
-            if not stdin_content:
-                logger.trace("Stdin is empty, returning empty list")
-                return []
-
-            lines = [line for line in stdin_content.split("\n") if line.strip()]
-            logger.trace("Parsed %d non-empty lines from stdin", len(lines))
-            return lines
-        except Exception as e:  # pylint: disable=broad-exception-caught
-            logger.trace("Error reading stdin: %s", e)
-            return []
 
 
 __all__ = ["GitHookContext"]
