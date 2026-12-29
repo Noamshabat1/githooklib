@@ -1,7 +1,5 @@
 """Format the Python files in a commit with Black, and commit them formatted."""
 
-import sys
-
 from githooklib import GitHook, GitHookContext, HookResult
 
 
@@ -21,7 +19,3 @@ class BlackPreCommit(GitHook):
 
         self.command_executor.run(["git", "add", "--", *context.files])
         return HookResult(success=True, message="Formatted with Black.")
-
-
-if __name__ == "__main__":
-    sys.exit(BlackPreCommit().run())

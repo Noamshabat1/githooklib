@@ -1,7 +1,6 @@
 """Ask for commit messages such as ``fix: handle an empty reply``."""
 
 import re
-import sys
 
 from githooklib import GitHook, GitHookContext, HookResult
 
@@ -25,7 +24,3 @@ class ConventionalCommitMsg(GitHook):
             message=f"Start the message with its type, for example `fix: {first_line}`.\n"
             f"Types: {TYPES.replace('|', ', ')}",
         )
-
-
-if __name__ == "__main__":
-    sys.exit(ConventionalCommitMsg().run())

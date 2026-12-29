@@ -1,7 +1,5 @@
 """Run the tests before a commit that changes Python files."""
 
-import sys
-
 from githooklib import GitHook, GitHookContext, HookResult
 
 
@@ -17,7 +15,3 @@ class PytestPreCommit(GitHook):
     def execute(self, context: GitHookContext) -> HookResult:
         result = self.command_executor.python_module("pytest", ["--exitfirst", "--quiet"])
         return HookResult(success=result.success, message=result.output)
-
-
-if __name__ == "__main__":
-    sys.exit(PytestPreCommit().run())

@@ -1,7 +1,5 @@
 """Before a push, run the tests and ask for a minimum of coverage. Needs pytest-cov."""
 
-import sys
-
 from githooklib import GitHook, GitHookContext, HookResult
 
 
@@ -22,7 +20,3 @@ class CoveragePrePush(GitHook):
             "pytest", ["--quiet", "--cov=.", f"--cov-fail-under={self.min_coverage}"]
         )
         return HookResult(success=result.success, message=result.output)
-
-
-if __name__ == "__main__":
-    sys.exit(CoveragePrePush().run())

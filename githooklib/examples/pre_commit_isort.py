@@ -1,7 +1,5 @@
 """Sort the imports of the Python files in a commit with isort."""
 
-import sys
-
 from githooklib import GitHook, GitHookContext, HookResult
 
 
@@ -21,7 +19,3 @@ class IsortPreCommit(GitHook):
 
         self.command_executor.run(["git", "add", "--", *context.files])
         return HookResult(success=True, message="Imports sorted.")
-
-
-if __name__ == "__main__":
-    sys.exit(IsortPreCommit().run())

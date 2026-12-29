@@ -274,6 +274,8 @@ githooklib doctor                     # What would keep hooks from running
 githooklib run pre-commit --verbose   # What every step printed
 ```
 
+If your terminal doesn't know the command `githooklib`, write `python -m githooklib` instead.
+
 If a run is cut off by a crash or a power failure while your unstaged lines were set aside, a copy of them is in `.git/githooklib/unstaged`, and `doctor` tells you.
 
 ## Coming from 1.x
