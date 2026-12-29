@@ -16,11 +16,19 @@ from .git_hook import PythonHook, python_hooks_in
 
 
 def find_hook_files(root: Path, folders: Sequence[str]) -> list[Path]:
-    """Return ``*_hook.py`` in the top folder, then every Python file in the hook folders."""
+    """Return ``*_hook.py`` in the top folder, then the Python files in the hook folders.
+
+    Tests can live beside the hooks they test, so those are left out.
+    """
     files = sorted(root.glob("*_hook.py"))
     for folder in folders:
-        files += sorted(file for file in (root / folder).glob("*.py") if file.stem != "__init__")
-    return list(dict.fromkeys(files))
+        files += sorted((root / folder).glob("*.py"))
+    others = ("__init__.py", "conftest.py")
+    return [
+        file
+        for file in dict.fromkeys(files)
+        if file.name not in others and not file.name.startswith("test_")
+    ]
 
 
 def load_python_hooks(root: Path, folders: Sequence[str]) -> list[PythonHook]:

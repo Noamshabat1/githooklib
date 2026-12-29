@@ -108,10 +108,13 @@ def record_output() -> Iterator[io.StringIO]:
 
 
 def prepare_streams() -> None:
-    """Make sure that no file name or message can crash the output."""
+    """Make sure that every file name and message can be written.
+
+    Editors and Git's own terminal on Windows read UTF-8, which isn't what Python writes there.
+    """
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
-            stream.reconfigure(errors="replace")
+            stream.reconfigure(encoding=None if stream.isatty() else "utf-8", errors="replace")
 
 
 def _is_terminal(stream: TextIO) -> bool:

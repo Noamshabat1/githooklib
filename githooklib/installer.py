@@ -63,10 +63,11 @@ class Installer:
 
     def __init__(self, git: Git) -> None:
         self._git = git
+        self._folder = git.hooks_dir()
 
     def state(self, hook: str) -> HookState:
         """Return what is installed under this hook's name."""
-        script = self._folder() / hook
+        script = self._folder / hook
         if not script.is_file():
             return HookState.MISSING
         text = script.read_text(encoding="utf-8", errors="replace")
@@ -88,7 +89,7 @@ class Installer:
     def install(self, hook: str) -> None:
         """Install a hook. One that is there already is kept, and runs first."""
         _check_name(hook)
-        folder = self._folder()
+        folder = self._folder
         self._refuse_shared_folder(folder, hook)
         folder.mkdir(parents=True, exist_ok=True)
         script, earlier = folder / hook, self._earlier(hook)
@@ -107,7 +108,7 @@ class Installer:
         """Remove a hook that githooklib installed, and bring back the one before it."""
         _check_name(hook)
         state = self.state(hook)
-        script = self._folder() / hook
+        script = self._folder / hook
         if state is HookState.MISSING:
             raise InstallError(f"{hook} isn't installed.")
         if state is HookState.OTHER:
@@ -116,11 +117,8 @@ class Installer:
         if self.runs_earlier_hook(hook):
             self._earlier(hook).rename(script)
 
-    def _folder(self) -> Path:
-        return self._git.hooks_dir()
-
     def _earlier(self, hook: str) -> Path:
-        return self._folder() / f"{hook}{EARLIER_HOOK_SUFFIX}"
+        return self._folder / f"{hook}{EARLIER_HOOK_SUFFIX}"
 
     def _refuse_shared_folder(self, folder: Path, hook: str) -> None:
         """Refuse a folder that other repositories or other people use too.

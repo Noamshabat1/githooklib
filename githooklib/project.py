@@ -14,7 +14,6 @@ from .exceptions import GithooklibException
 from .git import Git
 from .git_hook import PythonHook
 from .names import did_you_mean
-from .notifications import Notification, send_all
 from .output import Terminal
 from .runner import HookRunner, RunOptions, StepOutcome, exit_code
 from .steps import Step, build_steps, hooks_with_steps
@@ -98,8 +97,13 @@ class Project:
         self, hook_name: str, outcomes: Sequence[StepOutcome], success: bool, terminal: Terminal
     ) -> None:
         settings = self.config.notifications
+        if not settings.providers:
+            return
         if not (settings.on_success if success else settings.on_failure):
             return
+        # Loaded only here, because it takes longer than many hooks do.
+        from .notifications import Notification, send_all
+
         failed = [outcome for outcome in outcomes if outcome.failed]
         details = "\n\n".join(f"{outcome.step.name}\n{outcome.text}" for outcome in failed)
         notification = Notification(self.git.root.name, hook_name, success, details)

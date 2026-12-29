@@ -24,7 +24,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     prepare_streams()
     words = _modern(list(sys.argv[1:] if arguments is None else arguments))
     terminal = Terminal()
+    words, for_the_hook = _split_at_dashes(words)
     options = _parser().parse_args(words)
+    options.for_the_hook = for_the_hook
     if options.command is None:
         _parser().print_help()
         return 0
@@ -101,7 +103,7 @@ def _run(options: argparse.Namespace, terminal: Terminal) -> int:
     project = Project.open()
     files = project.git.tracked() if options.all_files else _relative(project.git, options.files)
     run_options = RunOptions(by_hand=True, verbose=options.verbose, use_cache=not options.no_cache)
-    return project.run_by_hand(options.hook, options.arguments, files, terminal, run_options)
+    return project.run_by_hand(options.hook, options.for_the_hook, files, terminal, run_options)
 
 
 def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
@@ -182,6 +184,7 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("hooks", nargs="*", metavar="hook")
 
     command = add("run", _run, "Run a hook now, on the staged files.")
+    command.epilog = "What comes after -- is given to the hook, as Git would."
     command.add_argument("hook", metavar="hook")
     chosen = command.add_mutually_exclusive_group()
     chosen.add_argument("--all-files", action="store_true", help="check every tracked file")
@@ -195,7 +198,6 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="show what every step printed",
     )
-    command.add_argument("arguments", nargs="*", help="what Git would give the hook, after --")
 
     command = add("seed", _seed, "Add a ready hook, or see which ones there are.")
     command.add_argument("example", nargs="?")
@@ -209,6 +211,14 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("hook", choices=HOOK_NAMES)
     command.add_argument("arguments", nargs=argparse.REMAINDER)
     return parser
+
+
+def _split_at_dashes(words: list[str]) -> tuple[list[str], list[str]]:
+    """Take what follows ``--`` in `run` apart. Not every version of argparse can."""
+    if words[:1] != ["run"] or "--" not in words:
+        return words, []
+    place = words.index("--")
+    return words[:place], words[place + 1 :]
 
 
 def _modern(words: list[str]) -> list[str]:

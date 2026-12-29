@@ -7,7 +7,6 @@ import os
 import time
 import traceback
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from itertools import groupby
@@ -80,7 +79,7 @@ class HookRunner:
         self._terminal = terminal
         self._options = options
         self._cache = (
-            PassedFiles(git, config.cache_dir)
+            PassedFiles(git, config.cache_dir, config.hook_search_paths)
             if config.caching_enabled and options.use_cache
             else None
         )
@@ -145,6 +144,8 @@ class HookRunner:
         if len(steps) == 1:
             outcomes = [self._run_step(context, steps[0])]
         else:
+            from concurrent.futures import ThreadPoolExecutor
+
             with ThreadPoolExecutor(self._config.max_workers) as pool:
                 pending = [pool.submit(self._run_step, context, step) for step in steps]
                 try:
@@ -181,6 +182,9 @@ class HookRunner:
                 result = step.check(mine)
                 if not isinstance(result, HookResult):
                     raise TypeError(f"execute() should return a HookResult, not {result!r}")
+            except SystemExit as stop:  # `sys.exit()` in a hook ends that hook and nothing else
+                message = None if isinstance(stop.code, int) else stop.code
+                result = HookResult(stop.code in (None, 0), message)
             except Exception as error:  # a broken hook must stop the commit, not githooklib
                 result = HookResult(False, _short_traceback(error))
         seconds = time.perf_counter() - started

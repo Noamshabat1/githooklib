@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -59,28 +60,32 @@ def tool_environment() -> dict[str, str]:
     """Return the environment for commands, where tools installed beside githooklib are found.
 
     An editor often runs Git without the project's virtual environment. Its folder is put first
-    on PATH then, so ``black`` means the project's black. A virtual environment that is already
-    active wins, and one made only to hold githooklib (by pipx or uv) isn't the project's.
+    on PATH then, so ``black`` means the project's black. An environment that is already active
+    wins, and one that pipx or uv made only to hold githooklib isn't the project's.
     """
     environment = dict(os.environ)
     environment.setdefault("PYTHONIOENCODING", "utf-8")
-    prefix = Path(sys.prefix)
-    in_virtual_environment = sys.prefix != sys.base_prefix
-    only_for_githooklib = any(
-        (prefix / marker).exists() for marker in ("pipx_metadata.json", "uv-receipt.toml")
-    )
-    if in_virtual_environment and not only_for_githooklib and "VIRTUAL_ENV" not in environment:
-        folder = str(Path(sys.executable).parent)
-        environment["PATH"] = folder + os.pathsep + environment.get("PATH", "")
+    if not {"VIRTUAL_ENV", "CONDA_PREFIX"} & set(environment) and _is_in_project_environment():
+        folders = [str(Path(sys.executable).parent), sysconfig.get_path("scripts")]
+        path = [*dict.fromkeys(folders), environment.get("PATH", "")]
+        environment["PATH"] = os.pathsep.join(path)
     return environment
+
+
+def _is_in_project_environment() -> bool:
+    def has(name: str) -> bool:
+        return (Path(sys.prefix) / name).exists()
+
+    is_environment = sys.prefix != sys.base_prefix or has("conda-meta")
+    return is_environment and not has("pipx_metadata.json") and not has("uv-receipt.toml")
 
 
 def find_program(name: str, cwd: Path | None = None, path: str | None = None) -> str | None:
     """Return the full path of a program, or None when it isn't there."""
-    if os.path.dirname(name):
-        local = Path(cwd or Path.cwd()) / name
-        return shutil.which(str(local))
-    return shutil.which(name, path=path)
+    folder, program = os.path.split(name)
+    if folder:
+        path = str(Path(cwd or Path.cwd()) / folder)
+    return shutil.which(program, path=path)
 
 
 class CommandExecutor:

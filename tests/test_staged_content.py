@@ -200,6 +200,17 @@ def test_links_are_left_alone(formatted: Repo) -> None:
     assert (formatted.path / "link.txt").readlink().as_posix() == "tools/format.py"
 
 
+def test_a_file_that_is_only_announced(formatted: Repo) -> None:
+    """`git add --intent-to-add` lists a file without staging its content."""
+    formatted.write("later.txt", "not yet  \n")
+    formatted.git("add", "--intent-to-add", "later.txt")
+    formatted.write("a.txt", "one  \n")
+    formatted.git("add", "a.txt")
+    formatted.commit()
+    assert formatted.read("later.txt") == "not yet  \n"
+    assert formatted.git("ls-tree", "--name-only", "HEAD", "later.txt") == ""
+
+
 def test_git_commands_in_a_step_dont_touch_this_repository(repo: Repo, tmp_path) -> None:
     """Tests that make their own repositories would otherwise write in the one being committed."""
     repo.write(

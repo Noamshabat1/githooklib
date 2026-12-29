@@ -10,6 +10,7 @@ from typing import Any
 
 from .command import find_program
 from .git import Git
+from .patterns import matches
 from .version import __version__
 
 _LARGEST_SETTINGS_FILE = 1_000_000
@@ -18,14 +19,15 @@ _LARGEST_SETTINGS_FILE = 1_000_000
 class PassedFiles:
     """A record, for each step, of the content of every file that passed it.
 
-    A step starts over when its command changes, when its tool is reinstalled, or when any
-    tracked file in the project's top folder changes, since that is where tools keep settings.
+    A step starts over when its command changes, when its tool is reinstalled, or when a tracked
+    file changes in the top folder, where tools keep settings, or in one of the hook folders.
     """
 
-    def __init__(self, git: Git, folder: str | None = None) -> None:
+    def __init__(self, git: Git, folder: str | None, hook_folders: Sequence[str]) -> None:
         self._root = git.root
         self._file = (git.root / folder if folder else git.own_folder) / "passed.json"
         self._git = git
+        self._settings_patterns = [f"{folder.strip('/')}/**" for folder in hook_folders]
         self._steps: dict[str, dict[str, Any]] = self._load()
         self._settings: str | None = None
 
@@ -75,7 +77,11 @@ class PassedFiles:
 
     def _settings_digest(self) -> str:
         if self._settings is None:
-            names = [name for name in self._git.tracked() if "/" not in name]
+            names = [
+                name
+                for name in self._git.tracked()
+                if "/" not in name or matches(name, self._settings_patterns)
+            ]
             small = [
                 name
                 for name in names

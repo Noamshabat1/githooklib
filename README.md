@@ -26,7 +26,7 @@ The commit was stopped. To commit anyway, add --no-verify.
 
 - **Your way:** write hooks in Python, or list commands in one file. Both run together.
 - **Only what matters:** a hook runs when files that match its patterns change.
-- **Safe with half-staged files:** what gets checked is what gets committed. Your unstaged lines are set aside and brought back.
+- **Safe with half-staged files:** a file is checked as it will be committed. Its unstaged lines are set aside and brought back.
 - **Hook chaining:** steps run in order, or side by side.
 - **Fast:** a step can remember the files that already passed, and a timeout stops one that hangs.
 - **Keeps what you have:** a hook that was there before goes on running, and comes back when you uninstall.
@@ -96,7 +96,7 @@ def no_breakpoints(context):
 githooklib install
 ```
 
-Every Python file in `githooks` is found by itself. After that you can change the files freely. Install again only when you add a different Git hook, such as `pre-push`.
+Every hook in `githooks` is found by itself. After that you can change the files freely. Install again only when you add a different Git hook, such as `pre-push`.
 
 ### 3. Use built-in examples
 
@@ -289,7 +289,7 @@ Your hooks and your configuration file go on working. Run `githooklib install` o
 ```bash
 pip install -e ".[dev]"
 githooklib install
-python -m pytest
+python -m pytest --numprocesses auto
 ```
 
 A new built-in check is one file in `githooklib/checks`, and a new way to notify is one file in `githooklib/notifications`.

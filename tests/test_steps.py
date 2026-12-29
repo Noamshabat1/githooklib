@@ -225,6 +225,17 @@ def test_new_settings_start_the_cache_over(counted: Repo) -> None:
     assert _seen(counted) == "src/a.txt src/b.txt;"
 
 
+def test_a_changed_hook_starts_its_cache_over(repo: Repo) -> None:
+    code = "from githooklib import hook, fail\n@hook()\ndef own(context):\n    RESULT\n"
+    repo.write("githooks/own.py", code.replace("RESULT", "return None"))
+    repo.write("a.txt", "a")
+    repo.set_up("hooks:\n  pre-commit:\n    steps:\n      - {use: own, cache: true}\n")
+    repo.tool("run", "pre-commit", "--all-files")
+    assert "already passed" in repo.tool("run", "pre-commit", "--all-files")
+    repo.write("githooks/own.py", code.replace("RESULT", "return fail('new rule')"))
+    assert "new rule" in repo.tool("run", "pre-commit", "--all-files", fails=True)
+
+
 def test_a_damaged_cache_is_ignored(counted: Repo) -> None:
     for damage in ("{", "[]", '{"pre-commit/count": 3}', '{"pre-commit/count": {"for": 1}}'):
         counted.write(".git/githooklib/passed.json", damage)

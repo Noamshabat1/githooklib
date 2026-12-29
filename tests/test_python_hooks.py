@@ -194,6 +194,25 @@ def test_an_error_inside_a_hook_shows_its_own_lines(repo: Repo) -> None:
     assert "Return fail('why') to stop" in repo.commit(fails=True)
 
 
+def test_sys_exit_in_a_hook_ends_only_that_hook(repo: Repo) -> None:
+    code = "import sys\nfrom githooklib import hook\n"
+    code += "@hook('pre-commit')\ndef NAME(context): sys.exit(CODE)\n"
+    repo.write("githooks/a.py", code.replace("NAME", "fine").replace("CODE", "0"))
+    repo.write("githooks/b.py", code.replace("NAME", "bad").replace("CODE", "'the reason'"))
+    repo.tool("install")
+    repo.git("add", ".")
+    output = repo.commit(fails=True)
+    assert "fine  ok" in output
+    assert "the reason" in output
+
+
+def test_tests_beside_the_hooks_are_not_loaded(repo: Repo) -> None:
+    repo.write("githooks/checks.py", NO_BREAKPOINTS)
+    repo.write("githooks/test_checks.py", "raise RuntimeError\n")
+    repo.write("githooks/conftest.py", "raise RuntimeError\n")
+    assert "no-breakpoints" in repo.tool("list")
+
+
 def test_hooks_in_other_folders_and_in_the_top_folder(repo: Repo) -> None:
     repo.write("tools/.hooks/one.py", NO_BREAKPOINTS)
     repo.write("top_hook.py", NO_BREAKPOINTS.replace("no_breakpoints", "top"))
