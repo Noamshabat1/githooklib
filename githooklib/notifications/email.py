@@ -24,6 +24,8 @@ def _send(notification: Notification, settings: Mapping[str, Any]) -> None:
 
     port = int(settings.get("smtp_port") or 587)
     with _connect(settings["smtp_server"], port) as server:
+        if username and not isinstance(server.sock, ssl.SSLSocket):
+            raise RuntimeError("the server has no encryption, so the password wasn't sent")
         if username:
             server.login(username, settings.get("smtp_password") or "")
         server.send_message(message)

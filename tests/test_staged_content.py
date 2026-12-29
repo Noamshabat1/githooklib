@@ -134,6 +134,13 @@ def test_work_comes_back_when_the_run_is_stopped(repo: Repo) -> None:
     assert repo.read("a.txt") == "mine\n"
 
 
+def test_copies_from_a_run_that_was_cut_off_are_mentioned(formatted: Repo) -> None:
+    formatted.write(".git/githooklib/unstaged/2026-01-01/files.json", "[]")
+    formatted.write("a.txt", "a\n")
+    formatted.git("add", ".")
+    assert "it left copies of your files in" in formatted.commit()
+
+
 def test_changing_a_file_without_restage_stops_the_commit(repo: Repo) -> None:
     repo.write("tools/format.py", FORMATTER)
     repo.set_up(FORMAT.replace("RESTAGE", "false"))

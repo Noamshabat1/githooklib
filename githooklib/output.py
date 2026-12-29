@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -107,6 +108,11 @@ def record_output() -> Iterator[io.StringIO]:
         _step_output.reset(token)
 
 
+def without_styles(text: str) -> str:
+    """Take out the codes with which tools colour their text in a terminal."""
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+
+
 def prepare_streams() -> None:
     """Make sure that every file name and message can be written.
 
@@ -140,4 +146,4 @@ def _terminal_understands_colour() -> bool:
     return bool(ctypes.windll.kernel32.SetConsoleMode(output, mode.value | 0x0004))
 
 
-__all__ = ["Terminal", "separate_step_output", "record_output", "prepare_streams"]
+__all__ = ["Terminal", "separate_step_output", "record_output", "prepare_streams", "without_styles"]

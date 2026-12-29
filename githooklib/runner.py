@@ -6,13 +6,13 @@ import logging
 import os
 import time
 import traceback
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from itertools import groupby
 
 from .cache import PassedFiles
-from .changes import existing
+from .changes import existing, without_merged
 from .command import stop_running_commands
 from .config import Config
 from .context import GitHookContext
@@ -22,7 +22,7 @@ from .logger import setup_logging
 from .names import COMMIT_HOOKS, step_name
 from .output import Terminal, record_output, separate_step_output
 from .steps import Step
-from .unstaged import only_staged_content
+from .unstaged import leftover_backups, only_staged_content
 
 SKIP_VARIABLE = "GITHOOKLIB_SKIP"
 
@@ -93,6 +93,8 @@ class HookRunner:
         with self._only_what_is_checked(), separate_step_output():
             # Only now, because a file deleted after it was staged is back here for a while.
             files = existing(context.project_root, context.changed_files)
+            if self._checks_a_commit:
+                files = without_merged(self._git, files)
             context = replace(context, files=files)
             self._terminal.start(context.hook_name, [step.name for step in steps])
             try:
@@ -107,6 +109,10 @@ class HookRunner:
 
     def _only_what_is_checked(self) -> AbstractContextManager[None]:
         if self._checks_a_commit:
+            for folder in leftover_backups(self._git):
+                self._terminal.line(
+                    f"A run was cut off, and it left copies of your files in {folder}"
+                )
             return only_staged_content(self._git, self._terminal.line)
         return nullcontext()
 
@@ -118,7 +124,7 @@ class HookRunner:
     def _run_all(self, context: GitHookContext, steps: Sequence[Step]) -> list[StepOutcome]:
         outcomes: list[StepOutcome] = []
         stopped = False
-        skip = _names_to_skip()
+        skip = _names_to_skip(self._config.skip)
         for group in _groups(steps):
             ready = []
             for step in group:
@@ -250,15 +256,22 @@ def _groups(steps: Sequence[Step]) -> list[list[Step]]:
     return [[step for _number, step in group] for _key, group in numbered]
 
 
-def _names_to_skip() -> set[str]:
-    return {step_name(name) for name in os.environ.get(SKIP_VARIABLE, "").split(",") if name}
+def _names_to_skip(configured: Iterable[str]) -> dict[str, str]:
+    """Return the steps to leave out, each with where that was said."""
+    for_now = os.environ.get(SKIP_VARIABLE, "").split(",")
+    return {
+        **{step_name(name): "in your settings" for name in configured},
+        **{step_name(name): f"in {SKIP_VARIABLE}" for name in for_now if name},
+    }
 
 
-def _reason_to_skip(step: Step, context: GitHookContext, skip: set[str], stopped: bool) -> str:
+def _reason_to_skip(
+    step: Step, context: GitHookContext, skip: Mapping[str, str], stopped: bool
+) -> str:
     if stopped:
         return "an earlier step failed"
     if step_name(step.name) in skip:
-        return f"in {SKIP_VARIABLE}"
+        return skip[step_name(step.name)]
     return "" if step.applies_to(context) else "no matching files"
 
 

@@ -14,7 +14,10 @@ def merge_conflicts(context: GitHookContext) -> HookResult | None:
     """Look for merge conflicts that nobody resolved."""
     found = []
     for file in context.files:
-        lines = context.path(file).read_bytes().splitlines()
+        content = context.path(file).read_bytes()
+        if _START not in content:
+            continue
+        lines = content.splitlines()
         starts = [number for number, line in enumerate(lines, 1) if line.startswith(_START)]
         if starts and any(line.startswith(_END) for line in lines):
             found += [f"{file}:{number}" for number in starts]

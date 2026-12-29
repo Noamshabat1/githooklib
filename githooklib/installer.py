@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import sys
+from collections.abc import Iterable
 from enum import Enum
 from pathlib import Path
 
@@ -32,6 +34,8 @@ echo "Install it again and run: githooklib install" >&2
 echo "Or delete this file: $0" >&2
 exit 1
 """
+
+_LOCATIONS = re.compile(r"^python='(.*)'\npackage='(.*)'$", re.MULTILINE)
 
 _EARLIER = """# This hook was here first, so it runs first.
 if [ -x "$0{suffix}" ]; then
@@ -71,7 +75,7 @@ class Installer:
         if not script.is_file():
             return HookState.MISSING
         text = script.read_text(encoding="utf-8", errors="replace")
-        if text == self._script(hook):
+        if text == self._script(hook, *_locations_in(text)):
             return HookState.INSTALLED
         if _MARK in text or _is_from_1x(text):
             return HookState.OUTDATED
@@ -89,10 +93,10 @@ class Installer:
     def install(self, hook: str) -> None:
         """Install a hook. One that is there already is kept, and runs first."""
         _check_name(hook)
-        folder = self._folder
-        self._refuse_shared_folder(folder, hook)
-        folder.mkdir(parents=True, exist_ok=True)
-        script, earlier = folder / hook, self._earlier(hook)
+        if self._is_shared():
+            raise self._shared_folder_error(hook)
+        self._folder.mkdir(parents=True, exist_ok=True)
+        script, earlier = self._folder / hook, self._earlier(hook)
         if self.state(hook) is HookState.OTHER:
             if earlier.exists():
                 raise InstallError(
@@ -104,6 +108,20 @@ class Installer:
         script.write_bytes(self._script(hook).encode("utf-8"))
         script.chmod(0o755)
 
+    def follow_project(self) -> None:
+        """From now on, let hooks that the project adds later be installed when a hook runs."""
+        self._following.parent.mkdir(parents=True, exist_ok=True)
+        self._following.touch()
+
+    def install_added(self, hooks: Iterable[str]) -> list[str]:
+        """Install these hooks where they are missing, if everything is to follow the project."""
+        if self._is_shared() or not self._following.is_file():
+            return []
+        added = [hook for hook in hooks if self.state(hook) is HookState.MISSING]
+        for hook in added:
+            self.install(hook)
+        return added
+
     def uninstall(self, hook: str) -> None:
         """Remove a hook that githooklib installed, and bring back the one before it."""
         _check_name(hook)
@@ -113,29 +131,35 @@ class Installer:
             raise InstallError(f"{hook} isn't installed.")
         if state is HookState.OTHER:
             raise InstallError(f"{script} isn't from githooklib, so it was left alone.")
+        self._following.unlink(missing_ok=True)  # whoever removes one chooses for themselves
         script.unlink()
         if self.runs_earlier_hook(hook):
             self._earlier(hook).rename(script)
 
+    @property
+    def _following(self) -> Path:
+        return self._git.common_dir / "githooklib" / "follows-project"
+
     def _earlier(self, hook: str) -> Path:
         return self._folder / f"{hook}{EARLIER_HOOK_SUFFIX}"
 
-    def _refuse_shared_folder(self, folder: Path, hook: str) -> None:
-        """Refuse a folder that other repositories or other people use too.
+    def _is_shared(self) -> bool:
+        """Tell whether other repositories or other people use Git's hooks folder too.
 
         The script holds the path of Python on this computer, so it doesn't belong there.
         """
-        if folder.resolve().is_relative_to(self._git.common_dir.resolve()):
-            return
-        raise InstallError(
-            f"Git runs this repository's hooks from {folder} (its core.hooksPath setting), "
+        return not self._folder.resolve().is_relative_to(self._git.common_dir.resolve())
+
+    def _shared_folder_error(self, hook: str) -> InstallError:
+        return InstallError(
+            f"Git runs this repository's hooks from {self._folder} (its core.hooksPath setting), "
             "which isn't only for this copy of the repository. "
-            f"Add this line to {folder / hook} yourself:\n"
+            f"Add this line to {self._folder / hook} yourself:\n"
             f'  githooklib hook {hook} "$@"\n'
             "Or go back to Git's own folder: git config --unset core.hooksPath"
         )
 
-    def _script(self, hook: str) -> str:
+    def _script(self, hook: str, python: str = "", package: str = "") -> str:
         earlier = send = ""
         if self.runs_earlier_hook(hook):
             both_need_input = hook in HOOKS_WITH_STDIN
@@ -148,8 +172,8 @@ class Installer:
             hook=hook,
             earlier=earlier,
             send=send,
-            python=_quoted(Path(sys.executable)),
-            package=_quoted(Path(__file__).parent),
+            python=python or _quoted(Path(sys.executable)),
+            package=package or _quoted(Path(__file__).parent),
             # Keeps a json.py in the project from being taken for Python's own.
             flags="-P " if sys.version_info >= (3, 11) else "",
         )
@@ -159,6 +183,19 @@ def _check_name(hook: str) -> None:
     if hook not in HOOK_NAMES:
         hint = did_you_mean(hook, HOOK_NAMES)
         raise InstallError(f"'{hook}' isn't a Git hook githooklib can run.{hint}")
+
+
+def _locations_in(script: str) -> tuple[str, str]:
+    """Return where an installed script finds Python and githooklib, while both are still there.
+
+    The same Python can have several names, and any of them will do.
+    """
+    found = _LOCATIONS.search(script)
+    if found is None or not all(
+        Path(path.replace("'\\''", "'")).exists() for path in found.groups()
+    ):
+        return "", ""
+    return f"'{found[1]}'", f"'{found[2]}'"
 
 
 def _is_from_1x(text: str) -> bool:

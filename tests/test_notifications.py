@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from conftest import WINDOWS, Repo
+from conftest import WINDOWS, Repo, python
 
 from githooklib.notifications import PROVIDERS, Notification, send_all
 
@@ -89,6 +89,32 @@ def test_email(mail: tuple[int, list[str]]) -> None:
     assert send_all(FAILED, {"email": settings}) == []
     assert "Subject: project: pre-commit failed" in lines
     assert any(line.lower().startswith("rcpt to:<b@example.com>") for line in lines)
+
+
+def test_a_password_is_never_sent_without_encryption(mail: tuple[int, list[str]]) -> None:
+    port, lines = mail
+    settings = {
+        "smtp_server": "127.0.0.1",
+        "smtp_port": port,
+        "smtp_username": "me@example.com",
+        "smtp_password": "secret",
+        "email_to": "a@example.com",
+    }
+    assert "no encryption" in send_all(FAILED, {"email": settings})[0]
+    assert not any("AUTH" in line.upper() for line in lines)
+
+
+def test_colours_are_left_out(repo: Repo, web: tuple[str, list[dict[str, object]]]) -> None:
+    address, received = web
+    colourful = python('print(chr(27) + "[31mwrong" + chr(27) + "[0m"); raise SystemExit(1)')
+    repo.set_up(
+        f"hooks:\n  pre-commit:\n    steps:\n      - run: {json.dumps(colourful)}\n"
+        f"        files: '*.txt'\nnotifications:\n  webhook:\n    webhook_url: {address}\n"
+    )
+    repo.write("a.txt", "a")
+    repo.git("add", ".")
+    repo.commit(fails=True)
+    assert received[0]["details"] == "python\nwrong"
 
 
 def test_desktop(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

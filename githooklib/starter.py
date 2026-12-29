@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +16,7 @@ _GO = ("go.mod",)
 
 @dataclass(frozen=True)
 class Tool:
-    """A tool that gets a step when the project uses it and it is installed.
+    """A tool that gets a step when the project uses it.
 
     Attributes:
         name: what to call it in messages.
@@ -25,6 +25,7 @@ class Tool:
         step: the step, as lines of the configuration file.
         named_in: files that name the tool when the project uses it.
         settings: files that only a project using the tool has.
+        mention: a pattern for how those files name it, when that isn't just ``name``.
     """
 
     name: str
@@ -33,15 +34,18 @@ class Tool:
     step: str
     named_in: tuple[str, ...] = ()
     settings: tuple[str, ...] = ()
+    mention: str = ""
 
     def is_used_in(self, root: Path) -> bool:
-        """Tell whether the project uses this tool and could run it now."""
-        if find_program(self.program, root, tool_environment().get("PATH")) is None:
-            return False
+        """Tell whether the project uses this tool."""
         if any(_files(root, self.settings)):
             return True
-        word = re.compile(rf"(?<![\w-]){re.escape(self.name)}(?![\w-])")
+        word = re.compile(rf"(?<![\w-])(?:{self.mention or re.escape(self.name)})(?![\w-])")
         return any(word.search(_text(file)) for file in _files(root, self.named_in))
+
+    def is_installed_for(self, root: Path) -> bool:
+        """Tell whether the tool could run now."""
+        return find_program(self.program, root, tool_environment().get("PATH")) is not None
 
 
 def _fixer(command: str, files: str) -> str:
@@ -63,6 +67,14 @@ TOOLS = (
         _fixer("ruff check --fix --quiet", "*.py"),
         _PYTHON,
         ("ruff.toml", ".ruff.toml"),
+    ),
+    Tool(
+        "ruff format",
+        "ruff",
+        "pre-commit",
+        _fixer("ruff format --quiet", "*.py"),
+        (*_PYTHON, ".pre-commit-config.yaml", "Makefile", "justfile", "scripts/*"),
+        mention=r"ruff[ -]format|tool\.ruff\.format",
     ),
     Tool("flake8", "flake8", "pre-commit", _linter("flake8", "*.py"), _PYTHON, (".flake8",)),
     Tool(
@@ -94,7 +106,7 @@ TOOLS = (
 )
 
 _TOP = """\
-# What runs in each Git hook. After you add another hook here, run: githooklib install
+# What runs in each Git hook. To see it at work now: githooklib run pre-commit --all-files
 hooks:
   pre-commit:
     steps:
@@ -110,25 +122,44 @@ _EXAMPLE = """
       #   restage: true
 """
 
+_LATER = """
+  # Take out the # signs to run the tests before each push:
+"""
 
-def starter_config(tools: Iterable[Tool]) -> str:
-    """Return a first configuration, with steps for these tools."""
-    tools = list(tools)
+
+def starter_config(tools: Mapping[Tool, bool]) -> str:
+    """Return a first configuration, with a step for each tool.
+
+    A step is written as a comment when its tool isn't installed, and so are the tests: in many
+    projects they take too long to start with.
+    """
     text = _TOP
-    for tool in tools:
+    for tool, installed in tools.items():
         if tool.hook == "pre-commit":
-            text += "\n" + _indented(tool.step)
+            step = _indented(tool.step)
+            text += "\n" + (step if installed else _as_comment(step, 6))
     if text == _TOP:
         text += _EXAMPLE
-    for hook in dict.fromkeys(tool.hook for tool in tools if tool.hook != "pre-commit"):
-        steps = "\n".join(_indented(tool.step) for tool in tools if tool.hook == hook)
-        text += f"\n  {hook}:\n    steps:\n{steps}"
+    later = [tool for tool in tools if tool.hook != "pre-commit"]
+    if later:
+        text += _LATER
+    for hook in dict.fromkeys(tool.hook for tool in later):
+        steps = "\n".join(_indented(tool.step) for tool in later if tool.hook == hook)
+        text += _as_comment(f"  {hook}:\n    steps:\n{steps}", 2)
     return text
 
 
-def tools_used_in(root: Path) -> list[Tool]:
-    """Return the tools that the project already uses."""
-    return [tool for tool in TOOLS if tool.is_used_in(root)]
+def tools_named_in(root: Path) -> dict[Tool, bool]:
+    """Return the tools the project uses, each with whether it is installed."""
+    return {tool: tool.is_installed_for(root) for tool in TOOLS if tool.is_used_in(root)}
+
+
+def _as_comment(lines: str, column: int) -> str:
+    """Put a # at that column of every line, so that taking it out leaves valid YAML."""
+    return "".join(
+        f"{line[:column]}# {line[column:]}" if line.strip() else line
+        for line in lines.splitlines(keepends=True)
+    )
 
 
 def _indented(step: str) -> str:
@@ -144,4 +175,4 @@ def _text(file: Path) -> str:
     return file.read_text(encoding="utf-8", errors="replace")
 
 
-__all__ = ["TOOLS", "Tool", "starter_config", "tools_used_in"]
+__all__ = ["TOOLS", "Tool", "starter_config", "tools_named_in"]

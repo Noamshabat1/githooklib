@@ -7,7 +7,8 @@ from conftest import Repo
 
 from githooklib.patterns import matches, select
 
-KEY = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n"
+START = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+KEY = f"{START}\n{'b3BlbnNzaC1rZXk' * 5}\n"
 
 
 @pytest.mark.parametrize(
@@ -55,9 +56,43 @@ def test_merge_conflicts(repo: Repo) -> None:
 
 
 def test_private_keys(repo: Repo) -> None:
-    public = {"a.pub": "-----BEGIN PUBLIC KEY-----\n", "b.txt": "about a PRIVATE KEY"}
-    _check(repo, "private-keys", public, fails=False)
-    assert "\n  id_test" in _check(repo, "private-keys", {"id_test": KEY}, fails=True)
+    fine = {
+        "a.pub": KEY.replace("PRIVATE", "PUBLIC"),
+        "b.txt": "about a PRIVATE KEY",
+        "reader.py": f'def is_key(text):\n    return text.startswith("{START}")\n',
+    }
+    _check(repo, "private-keys", fine, fails=False)
+    in_code = f"KEY = {KEY!r}\n"
+    locked = KEY.replace("\n", "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A\n\n", 1)
+    keys = {"id_test": KEY, "test_login.py": in_code, "locked.pem": locked}
+    output = _check(repo, "private-keys", keys, fails=True)
+    for name in keys:
+        assert f"\n  {name}" in output
+    assert "exclude" in output
+
+
+def test_whitespace(repo: Repo) -> None:
+    exact = {"a.patch": "x \n", "b.bin": b"\0 \n\n", "c.txt": "a\n", "empty.txt": ""}
+    _check(repo, "whitespace", exact, fails=False)
+    messy = {
+        "d.py": "a \n\tb\t\n\n\n",
+        "e.txt": "a  \r\nb",
+        "f.md": "line  \nnext \n  \n",
+        "g.txt": "\n\n",
+    }
+    output = _check(repo, "whitespace", messy, fails=True)
+    assert "Changed 4 files" in output
+    tidy = {name: repo.read(name) for name in messy}
+    assert tidy == {
+        "d.py": "a\n\tb\n",
+        "e.txt": "a\r\nb\r\n",
+        "f.md": "line  \nnext\n",
+        "g.txt": "",
+    }
+    assert {name: repo.read(name).encode() for name in exact} == {
+        name: content if isinstance(content, bytes) else content.encode()
+        for name, content in exact.items()
+    }
 
 
 def test_large_files_go_by_what_git_stores(repo: Repo) -> None:

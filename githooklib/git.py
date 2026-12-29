@@ -11,6 +11,7 @@ from pathlib import Path
 from .exceptions import GitError
 
 _LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX")
+_FEW_FILES = 50
 _DIFF = ("diff", "--name-only", "-z", "--no-ext-diff", "--no-renames", "--ignore-submodules=dirty")
 
 
@@ -46,10 +47,14 @@ class Git:
 
     # Which files
 
-    def staged(self, kinds: str = "") -> list[str]:
-        """Return the staged files, only of these kinds of change (as ``ACM``) when given."""
+    def staged(self, kinds: str = "", against: str = "") -> list[str]:
+        """Return the files staged with other content than the last commit, or ``against``, has.
+
+        ``kinds`` keeps only these kinds of change, as ``ACM``.
+        """
         only = [f"--diff-filter={kinds}"] if kinds else []
-        return _paths(self.run(*_DIFF, "--cached", *only))
+        commit = [against, "--"] if against else []
+        return _paths(self.run(*_DIFF, "--cached", *only, *commit))
 
     def unstaged(self) -> list[str]:
         """Return the tracked files whose content differs from what is staged."""
@@ -68,6 +73,15 @@ class Git:
         """Return what ``tip`` changed since it left ``base``, without what ``base`` changed."""
         return _paths(self.run(*_DIFF, f"{base}...{tip}", "--"))
 
+    def changed_since(self, base: str) -> list[str]:
+        """Return the tracked files that differ now from where this branch left ``base``."""
+        split = self.text("merge-base", base, "HEAD")
+        if not split:
+            known = self.has_commit(base)
+            reason = "shares no commit with this branch" if known else "isn't a commit here"
+            raise GitError(f"{base} {reason}. A build server may need to fetch the whole history.")
+        return _paths(self.run(*_DIFF, split, "--"))
+
     def changed_by_new_commits(self, tip: str, remote: str) -> list[str]:
         """Return the files touched by commits that the remote doesn't have yet."""
         known = f"--remotes={remote}" if remote else "--remotes"
@@ -77,13 +91,20 @@ class Git:
     def has_commit(self, name: str) -> bool:
         return bool(self.text("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"))
 
+    def being_merged(self) -> list[str]:
+        """Return the commits that a merge brings in, while it waits for conflicts to be solved."""
+        file = self.git_dir / "MERGE_HEAD"
+        return file.read_text(encoding="ascii").split() if file.is_file() else []
+
     # What is staged
 
     def staged_entries(self, paths: Iterable[str]) -> dict[str, tuple[str, str]]:
         """Return the file mode and content id that Git holds for each staged path."""
         wanted = set(paths)
+        # Naming a few files saves reading a long list in a large repository.
+        named = [f":(top,literal){path}" for path in wanted] if len(wanted) <= _FEW_FILES else []
         entries = {}
-        for entry in _paths(self.run("ls-files", "-z", "--stage")):
+        for entry in _paths(self.run("ls-files", "-z", "--stage", "--", *named)):
             details, path = entry.split("\t", 1)
             if path in wanted:
                 mode, blob, _stage = details.split()

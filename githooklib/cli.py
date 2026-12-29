@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 
 from .exceptions import GithooklibException
 from .git import Git, forget_inherited_location
-from .names import HOOK_NAMES, HOOKS_WITH_STDIN
+from .names import HOOK_NAMES, HOOKS_WITH_STDIN, step_name
 from .output import Terminal, prepare_streams
 from .version import __version__
 
@@ -44,7 +44,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
 def _init(options: argparse.Namespace, terminal: Terminal) -> int:
     from .config import CONFIG_NAMES, find_config
-    from .starter import starter_config, tools_used_in
+    from .starter import starter_config, tools_named_in
 
     git = Git.find()
     file = find_config(git.root)
@@ -52,12 +52,18 @@ def _init(options: argparse.Namespace, terminal: Terminal) -> int:
         terminal.line(f"{file.name} is already here, so it was left as it is.")
     else:
         file = git.root / CONFIG_NAMES[0]
-        tools = tools_used_in(git.root)
+        tools = tools_named_in(git.root)
         file.write_text(starter_config(tools), encoding="utf-8", newline="\n")
         terminal.line(f"Made {file.name}. Your checks go there.")
-        if tools:
-            names = ", ".join(tool.name for tool in tools)
-            terminal.line(f"It has a step for each tool this project uses: {names}.")
+        before_commits = {tool: here for tool, here in tools.items() if tool.hook == "pre-commit"}
+        ready = [tool.name for tool, here in before_commits.items() if here]
+        missing = [tool.name for tool, here in before_commits.items() if not here]
+        if ready:
+            terminal.line(f"It has a step for each tool this project uses: {', '.join(ready)}.")
+        if missing:
+            terminal.line(f"Not installed here, so those steps are off: {', '.join(missing)}.")
+        if len(tools) > len(before_commits):
+            terminal.line("To run the tests before each push, take out the # signs at its end.")
     return _install(options, terminal)
 
 
@@ -67,7 +73,8 @@ def _install(options: argparse.Namespace, terminal: Terminal) -> int:
 
     project = Project.open()
     defined = project.hooks()
-    hooks = getattr(options, "hooks", None) or defined
+    chosen = getattr(options, "hooks", None)
+    hooks = chosen or defined
     if not hooks:
         raise GithooklibException("There are no hooks to install yet. Run `githooklib init`.")
     installer = Installer(project.git)
@@ -79,6 +86,8 @@ def _install(options: argparse.Namespace, terminal: Terminal) -> int:
         if hook not in defined:
             text += " It has no steps yet, so it does nothing."
         terminal.line(text)
+    if not chosen:
+        installer.follow_project()
     return 0
 
 
@@ -104,12 +113,19 @@ def _run(options: argparse.Namespace, terminal: Terminal) -> int:
     project = Project.open()
     if Installer(project.git).state(options.hook) is HookState.OUTDATED:
         terminal.line(f"Run `githooklib install` to update the installed {options.hook} hook.")
-    files = project.git.tracked() if options.all_files else _relative(project.git, options.files)
+    files: list[str] | None
+    if options.all_files:
+        files = project.git.tracked()
+    elif options.since:
+        files = project.git.changed_since(options.since)
+    else:
+        files = _relative(project.git, options.files)
     run_options = RunOptions(by_hand=True, verbose=options.verbose, use_cache=not options.no_cache)
     return project.run_by_hand(options.hook, options.for_the_hook, files, terminal, run_options)
 
 
 def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .installer import Installer
     from .project import Project
 
     git = Git.find()
@@ -117,7 +133,10 @@ def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
     lines: list[str] = []
     if options.hook in HOOKS_WITH_STDIN:
         lines = [line for line in sys.stdin.read().splitlines() if line.strip()]
-    return Project.open(git).run_from_git(options.hook, options.arguments, lines, terminal)
+    project = Project.open(git)
+    for added in Installer(git).install_added(project.hooks()):
+        terminal.line(f"Installed {added}, which this project now has too.")
+    return project.run_from_git(options.hook, options.arguments, lines, terminal)
 
 
 def _list(_options: argparse.Namespace, terminal: Terminal) -> int:
@@ -126,6 +145,7 @@ def _list(_options: argparse.Namespace, terminal: Terminal) -> int:
 
     project = Project.open()
     installer = Installer(project.git)
+    skipped = {step_name(name) for name in project.config.skip}
     hooks = list(dict.fromkeys([*project.hooks(), *installer.installed()]))
     if not hooks:
         terminal.line("No hooks yet. Run `githooklib init` to start.")
@@ -135,7 +155,8 @@ def _list(_options: argparse.Namespace, terminal: Terminal) -> int:
             terminal.line("  the hook that was here before")
         for step in project.steps(hook):
             about = f"  {', '.join(step.files)}" if step.files else ""
-            terminal.line(f"  {step.name}{about}")
+            left_out = " (left out)" if step_name(step.name) in skipped else ""
+            terminal.line(f"  {step.name}{left_out}{about}")
     return 0
 
 
@@ -191,6 +212,9 @@ def _parser() -> argparse.ArgumentParser:
     command.add_argument("hook", metavar="hook")
     chosen = command.add_mutually_exclusive_group()
     chosen.add_argument("--all-files", action="store_true", help="check every tracked file")
+    chosen.add_argument(
+        "--since", metavar="branch", help="check what changed since this branch left that one"
+    )
     chosen.add_argument("--files", nargs="+", metavar="file", help="check only these files")
     command.add_argument("--no-cache", action="store_true", help="check files that already passed")
     command.add_argument(

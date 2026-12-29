@@ -76,6 +76,7 @@ class CommandCheck:
     command: tuple[str, ...]
     cwd: str | None = None
     timeout: float | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
 
     def __call__(self, context: GitHookContext) -> HookResult:
         outputs = []
@@ -94,6 +95,7 @@ class CommandCheck:
             words,
             cwd=context.project_root / (self.cwd or ""),
             timeout=self.timeout,
+            env=self.env,
             stdin=lines if context.hook_name in HOOKS_WITH_STDIN else None,
             combine_output=True,
         )
@@ -169,7 +171,7 @@ def _find(name: str, available: Mapping[str, PythonHook], hook_name: str) -> Pyt
 def _command_step(step: StepConfig, hook_config: HookConfig) -> Step:
     return Step(
         name=step.name,
-        check=CommandCheck(step.run, step.cwd, step.timeout),
+        check=CommandCheck(step.run, step.cwd, step.timeout, step.env),
         files=step.files or hook_config.files,
         exclude=step.exclude,
         folder=f"{posixpath.normpath(step.cwd)}/" if step.cwd else "",
@@ -178,7 +180,7 @@ def _command_step(step: StepConfig, hook_config: HookConfig) -> Step:
         continue_on_failure=step.continue_on_failure,
         restage=step.restage,
         cache=step.cache,
-        identity=(step.run, step.cwd),
+        identity=(step.run, step.cwd, sorted(step.env.items())),
     )
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from .context import GitHookContext
@@ -25,6 +25,18 @@ def changed_files(git: Git, context: GitHookContext, by_hand: bool = False) -> l
 def existing(root: Path, paths: Iterable[str]) -> list[str]:
     """Return the paths that are files now, leaving out deleted files and submodules."""
     return [path for path in paths if (root / path).is_file()]
+
+
+def without_merged(git: Git, paths: Sequence[str]) -> list[str]:
+    """After a merge conflict, leave out files that come in whole from the other side.
+
+    Someone else already committed those. What stays is what this merge itself makes: files
+    changed on both sides, and conflicts solved by hand. Outside a merge, everything stays.
+    """
+    ours = set(paths)
+    for commit in git.being_merged():
+        ours &= set(git.staged(against=commit))
+    return [path for path in paths if path in ours]
 
 
 def _staged(git: Git, _context: GitHookContext) -> list[str]:
@@ -94,4 +106,4 @@ _SOURCES: dict[str, Callable[[Git, GitHookContext], list[str]]] = {
 }
 
 
-__all__ = ["changed_files", "existing"]
+__all__ = ["changed_files", "existing", "without_merged"]

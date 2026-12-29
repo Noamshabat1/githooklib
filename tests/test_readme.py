@@ -20,6 +20,12 @@ def _blocks(language: str) -> list[str]:
     return re.findall(rf"```{language}\n(.*?)```", README, re.DOTALL)
 
 
+def test_the_build_server_example_is_valid() -> None:
+    (workflow,) = _blocks("yml")
+    steps = yaml.safe_load(workflow)["jobs"]["checks"]["steps"]
+    assert "run pre-commit --since" in steps[-1]["run"]
+
+
 @pytest.mark.parametrize("block", _blocks("yaml"))
 def test_every_configuration_is_valid(block: str) -> None:
     parse_config(yaml.safe_load(block))
@@ -70,6 +76,6 @@ def test_nothing_is_missing() -> None:
         assert f"| `{check.name}` |" in README
     for example in examples():
         assert f"- `{example}`:" in README
-    for setting in ("run", "use", "with", *StepConfig.__dataclass_fields__):
+    for setting in ("run", "use", "with", "skip", *StepConfig.__dataclass_fields__):
         if setting != "options":
             assert f"`{setting}`" in README, setting

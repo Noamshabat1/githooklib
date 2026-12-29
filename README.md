@@ -28,8 +28,9 @@ The commit was stopped. To commit anyway, add --no-verify.
 - **Only what matters:** a hook runs when files that match its patterns change.
 - **Safe with half-staged files:** a file is checked as it will be committed. Its unstaged lines are set aside and brought back.
 - **Hook chaining:** steps run in order, or side by side.
-- **Fast:** a step can remember the files that already passed, and a timeout stops one that hangs.
+- **Fast:** on Linux it adds about 0.15 seconds to a commit, in a small project and in one with 30,000 files. A step can remember the files that already passed.
 - **Keeps what you have:** a hook that was there before goes on running, and comes back when you uninstall.
+- **Yours and the team's:** a personal file adds steps, or leaves some out, only for you.
 - **Notifications:** desktop, Slack, email, or any webhook.
 - **The same on every system:** Windows, Linux, and macOS, with no shell scripts to write.
 
@@ -49,7 +50,7 @@ In your repository, run:
 githooklib init
 ```
 
-That's a working hook. It stops commits with merge conflicts, private keys, or very large files, and it adds a step for each tool your project already uses, such as Black, Ruff, or pytest. Now make it yours.
+That's a working hook. It stops commits with merge conflicts, private keys, or very large files, and it adds a step for each tool your project already uses, such as Black, Ruff, or ESLint. Now make it yours.
 
 ### 1. Create a hook
 
@@ -96,7 +97,7 @@ def no_breakpoints(context):
 githooklib install
 ```
 
-Every hook in `githooks` is found by itself. After that you can change the files freely. Install again only when you add a different Git hook, such as `pre-push`.
+Every hook in `githooks` is found by itself, so you do this once in each copy of a project. When someone adds another Git hook later, such as `pre-push`, it is installed the next time a hook runs.
 
 ### 3. Use built-in examples
 
@@ -114,11 +115,12 @@ githooklib list                    # Show the hooks and their steps
 githooklib install [hook]          # Install one hook, or all of them
 githooklib uninstall [hook]        # Remove one, or all of them
 githooklib run <hook>              # Run a hook now, on the staged files
+githooklib run <hook> --since main # Run it on what your branch changed
 githooklib seed [example]          # Add a ready hook
 githooklib doctor                  # Look for reasons why hooks wouldn't run
 ```
 
-`run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, and `--no-cache`. On a build server, use `githooklib run pre-commit --all-files`.
+`run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, and `--no-cache`.
 
 To leave steps out of a commit, name them:
 
@@ -174,6 +176,7 @@ And any of these:
 | `cache` | Leave out files that passed before and haven't changed. |
 | `timeout` | Stop the step after this many seconds. |
 | `cwd` | Run the command in this folder. `{files}` then holds the files in it, as paths from there. |
+| `env` | Environment variables for the command, such as `{NODE_ENV: test}`. |
 | `with` | Options for the check in `use`. |
 | `name` | What to call the step. |
 
@@ -187,7 +190,25 @@ A mistake in the file stops the commit and says what to fix, so a typo never tur
 | `private-keys` | an SSH, TLS, or PGP private key |
 | `large-files` | a file over 1000 KB. Change it with `with: {max_kb: 500}` |
 | `data-files` | a JSON, YAML, or TOML file that can't be read |
+| `whitespace` | spaces at the end of a line, or no line break at the end of a file. With `restage: true` it fixes them |
 | `conventional-commit` | a message that isn't like `fix: handle an empty reply`. For `commit-msg` |
+
+### Your own settings
+
+`.githooklib.local.yaml` is only for you. Add it to `.gitignore`. It takes the same settings, its steps run after the shared ones, and `skip` leaves out steps by name:
+
+```yaml
+skip: [eslint, pytest]
+
+hooks:
+  pre-commit:
+    steps:
+      - run: codespell {files}
+
+notifications:
+  on_success: true
+  desktop: {}
+```
 
 ### Hook chaining
 
@@ -228,6 +249,43 @@ notifications:
 ```
 
 A value such as `$SLACK_WEBHOOK` is read from that environment variable, so secrets stay out of the file. A notification that can't be sent never stops a commit.
+
+## On a build server
+
+Hooks can be skipped, and someone may not have them yet, so run the same checks where everyone's code goes. With GitHub Actions:
+
+```yml
+# .github/workflows/checks.yml
+name: Checks
+on: pull_request
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install git+https://github.com/Noamshabat1/githooklib
+      - run: githooklib run pre-commit --since origin/${{ github.base_ref }}
+```
+
+Install the tools your steps use there too. To check every file, use `--all-files` instead of `--since`.
+
+## Is it for you?
+
+It's a good fit when your project has Python around, when you often commit part of a file, or when you want to write a check in a few lines of Python.
+
+Another tool may fit better when:
+
+- **You want your tools installed for you:** githooklib runs the ones you have. [pre-commit](https://github.com/pre-commit/pre-commit) downloads each one, and has many ready hooks.
+- **Nobody on the team has Python:** [lefthook](https://github.com/evilmartians/lefthook) is a single program, and [husky](https://github.com/typicode/husky) comes with npm.
+- **You want shared settings from another repository:** githooklib reads only the files in your project.
+- **Your steps are shell lines with `&&` or `|`:** steps run without a shell. Use one step for each command, or a Python hook.
+
+You can try it beside pre-commit: `githooklib install` keeps pre-commit's hook and runs it first.
 
 ## API Reference
 
@@ -276,7 +334,9 @@ githooklib run pre-commit --verbose   # What every step printed
 
 If your terminal doesn't know the command `githooklib`, write `python -m githooklib` instead.
 
-If a run is cut off by a crash or a power failure while your unstaged lines were set aside, a copy of them is in `.git/githooklib/unstaged`, and `doctor` tells you.
+If a run is cut off by a crash or a power failure while your unstaged lines were set aside, a copy of them is in `.git/githooklib/unstaged`. The next commit and `doctor` tell you.
+
+After a merge conflict, `{files}` holds only what the merge itself changed, and not files that came in as someone else committed them.
 
 ## Coming from 1.x
 
@@ -295,7 +355,7 @@ githooklib install
 python -m pytest --numprocesses auto
 ```
 
-A new built-in check is one file in `githooklib/checks`, and a new way to notify is one file in `githooklib/notifications`.
+A new built-in check is one file in `githooklib/checks`, and a new way to notify is one file in `githooklib/notifications`. `python benchmarks/commit_time.py` measures what githooklib adds to a commit.
 
 ## Credits
 

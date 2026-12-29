@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.1.0
+
+Hooks and configuration files from 2.0 and 1.x go on working.
+
+### New
+
+- `.githooklib.local.yaml` holds one person's own steps and notifications, and `skip` leaves out shared steps.
+- `run --since main` checks what a branch changed, for build servers and before a pull request.
+- `env` sets environment variables for a step.
+- The `whitespace` check tidies the ends of lines and files.
+- Hooks that a project adds later are installed by themselves, for everyone who ran `githooklib install` without naming hooks.
+
+### Better
+
+- After a merge conflict, only what the merge itself changed is checked, and not all that came in.
+- `private-keys` looks for a key and not only for its first line, so code that reads keys passes.
+- `init` also finds `ruff format`, and says which of the project's tools aren't installed.
+- `init` writes the step that runs the tests before a push as a comment, because it can take long.
+- `large-files` and `merge-conflicts` are quicker in large projects.
+- The next commit says when an earlier run was cut off and left copies of your files.
+- Notifications leave out the colour codes of tools.
+- An email password is never sent to a server without encryption.
+- An installed hook no longer seems outdated when the same Python is started under another name.
+
 ## 2.0.0
 
 Rewritten from the ground up. Hooks and configuration files from 1.x go on working. Run `githooklib install` once to update the installed scripts.
