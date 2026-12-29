@@ -62,8 +62,10 @@ def _init(options: argparse.Namespace, terminal: Terminal) -> int:
             terminal.line(f"It has a step for each tool this project uses: {', '.join(ready)}.")
         if missing:
             terminal.line(f"Not installed here, so those steps are off: {', '.join(missing)}.")
-        if len(tools) > len(before_commits):
+        if any(tool.hook == "pre-push" for tool in tools):
             terminal.line("To run the tests before each push, take out the # signs at its end.")
+        if (git.root / ".pre-commit-config.yaml").is_file():
+            terminal.line("Has it all you need from pre-commit? Then run `pre-commit uninstall`.")
     return _install(options, terminal)
 
 
@@ -71,7 +73,9 @@ def _install(options: argparse.Namespace, terminal: Terminal) -> int:
     from .installer import Installer
     from .project import Project
 
-    project = Project.open()
+    git = Git.find()
+    _get_shared_hooks(git, terminal)
+    project = Project.open(git)
     defined = project.hooks()
     chosen = getattr(options, "hooks", None)
     hooks = chosen or defined
@@ -88,6 +92,40 @@ def _install(options: argparse.Namespace, terminal: Terminal) -> int:
         terminal.line(text)
     if not chosen:
         installer.follow_project()
+    return 0
+
+
+def _get_shared_hooks(git: Git, terminal: Terminal) -> None:
+    """Download what the settings name and isn't here yet, and say what it runs."""
+    from .config import load_config
+
+    for source in load_config(git.root).shared:
+        from .shared import describe, download, is_here
+
+        if not is_here(git, source):
+            download(git, source)
+            terminal.line(f"Got {source.address} at {source.commit[:7]}. It runs:")
+            for line in describe(git, source):
+                terminal.line(f"  {line}")
+
+
+def _pin(options: argparse.Namespace, terminal: Terminal) -> int:
+    from .config import SharedConfig
+    from .shared import commit_of, describe, download, is_here
+
+    git = Git.find()
+    source = SharedConfig(
+        options.address, commit_of(git, options.address, options.version or "HEAD")
+    )
+    if not is_here(git, source):
+        download(git, source)
+    runs = describe(git, source)
+    terminal.line(f"{source.address} at {source.commit[:7]} would run:")
+    for line in runs:
+        terminal.line(f"  {line}")
+    terminal.line("\nTo use it, add this to .githooklib.yaml, then run `githooklib install`:\n")
+    version = f"  # {options.version}" if options.version else ""
+    terminal.line(f"shared:\n  - from: {source.address}\n    commit: {source.commit}{version}")
     return 0
 
 
@@ -108,8 +146,10 @@ def _uninstall(options: argparse.Namespace, terminal: Terminal) -> int:
 def _run(options: argparse.Namespace, terminal: Terminal) -> int:
     from .installer import HookState, Installer
     from .project import Project
-    from .runner import RunOptions
+    from .runner import RunOptions, as_json, exit_code
 
+    if options.json:
+        terminal = Terminal(sys.stderr)  # what people read stays out of the report
     project = Project.open()
     if Installer(project.git).state(options.hook) is HookState.OUTDATED:
         terminal.line(f"Run `githooklib install` to update the installed {options.hook} hook.")
@@ -121,7 +161,10 @@ def _run(options: argparse.Namespace, terminal: Terminal) -> int:
     else:
         files = _relative(project.git, options.files)
     run_options = RunOptions(by_hand=True, verbose=options.verbose, use_cache=not options.no_cache)
-    return project.run_by_hand(options.hook, options.for_the_hook, files, terminal, run_options)
+    outcomes = project.run_by_hand(options.hook, options.for_the_hook, files, terminal, run_options)
+    if options.json:
+        print(as_json(options.hook, outcomes))
+    return exit_code(outcomes)
 
 
 def _hook(options: argparse.Namespace, terminal: Terminal) -> int:
@@ -216,6 +259,7 @@ def _parser() -> argparse.ArgumentParser:
         "--since", metavar="branch", help="check what changed since this branch left that one"
     )
     chosen.add_argument("--files", nargs="+", metavar="file", help="check only these files")
+    command.add_argument("--json", action="store_true", help="print the result for a program")
     command.add_argument("--no-cache", action="store_true", help="check files that already passed")
     command.add_argument(
         "-v",
@@ -228,6 +272,10 @@ def _parser() -> argparse.ArgumentParser:
 
     command = add("seed", _seed, "Add a ready hook, or see which ones there are.")
     command.add_argument("example", nargs="?")
+
+    command = add("pin", _pin, "Use hooks from another repository, at one commit.")
+    command.add_argument("address", help="the address of the repository")
+    command.add_argument("version", nargs="?", help="a tag, a branch or a commit")
 
     add("list", _list, "Show the hooks and their steps.")
     add("doctor", _doctor, "Look for reasons why hooks wouldn't run.")

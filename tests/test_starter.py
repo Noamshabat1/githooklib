@@ -76,11 +76,15 @@ def _steps_in(text: str) -> int:
 @pytest.mark.parametrize("installed", [True, False])
 def test_what_is_written_can_be_read_back(chosen: tuple[Tool, ...], installed: bool) -> None:
     text = starter_config(dict.fromkeys(chosen, installed))
-    before_commits = [tool for tool in chosen if tool.hook == "pre-commit"]
-    assert _steps_in(text) == 3 + (len(before_commits) if installed else 0)
+    on = [
+        tool
+        for tool in chosen
+        if (installed and tool.hook == "pre-commit") or tool.hook == "commit-msg"
+    ]
+    assert _steps_in(text) == 4 + len(on)
 
     explained = re.sub(r"(?m)^ +# (Run any|Take out).*\n( +# .*black.*\n( +#   .*\n)+)?", "", text)
-    assert _steps_in(re.sub(r"(?m)^( +)# ", r"\1", explained)) == 3 + len(chosen)
+    assert _steps_in(re.sub(r"(?m)^( +)# ", r"\1", explained)) == 4 + len(chosen)
 
 
 def test_init_says_what_it_found(repo: Repo, tmp_path: Path) -> None:

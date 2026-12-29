@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+
 from conftest import Repo
 
 CONFLICT = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"
@@ -65,3 +69,36 @@ def test_nothing_is_printed_when_no_step_is_about_the_commit(repo: Repo) -> None
     repo.write("a.txt", "a")
     repo.git("add", ".")
     assert "pre-commit" not in repo.commit()
+
+
+def test_a_result_for_other_programs(repo: Repo) -> None:
+    repo.config(
+        "hooks:\n  pre-commit:\n    steps:\n"
+        "      - {use: whitespace, continue_on_failure: true}\n      - {name: ok, run: python -V}\n"
+    )
+    repo.write("a.txt", "a ")
+    repo.git("add", ".")
+    result = subprocess.run(
+        [sys.executable, "-m", "githooklib", "run", "pre-commit", "--files", "a.txt", "--json"],
+        cwd=repo.path,
+        capture_output=True,
+        check=False,
+    )
+    report = json.loads(result.stdout)
+    assert result.returncode == 1
+    assert (report["hook"], report["passed"]) == ("pre-commit", False)
+    first, second = report["steps"]
+    assert (first["status"], first["changed_files"]) == ("failed", ["a.txt"])
+    assert second["status"] == "ok"
+    assert second["output"].startswith("Python 3")
+
+
+def test_init_takes_over_what_it_can_from_pre_commit(repo: Repo) -> None:
+    ids = ("trailing-whitespace", "end-of-file-fixer", "check-yaml", "no-commit-to-branch", "other")
+    hooks = "".join(f"      - id: {name}\n" for name in ids)
+    repo.write(".pre-commit-config.yaml", f"repos:\n  - repo: x\n    hooks:\n{hooks}")
+    assert "pre-commit uninstall" in repo.tool("init")
+    steps = repo.tool("list")
+    for name in ("whitespace", "data-files", "protected-branches"):
+        assert f"  {name}" in steps
+    assert "debug-leftovers" not in steps

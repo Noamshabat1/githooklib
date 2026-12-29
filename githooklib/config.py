@@ -20,6 +20,7 @@ from .git_hook import as_patterns
 from .names import HOOK_NAMES, did_you_mean
 
 CONFIG_NAMES = (".githooklib.yaml", ".githooklib.yml", ".githooklib.toml")
+SHARED_NAMES = (".githooklib.shared.yaml", ".githooklib.shared.yml", ".githooklib.shared.toml")
 PERSONAL_NAMES = (".githooklib.local.yaml", ".githooklib.local.yml", ".githooklib.local.toml")
 LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 FILES = "{files}"
@@ -68,6 +69,14 @@ class HookConfig:
 
 
 @dataclass(frozen=True)
+class SharedConfig:
+    """Another repository whose hooks this project uses, at one commit."""
+
+    address: str
+    commit: str
+
+
+@dataclass(frozen=True)
 class NotificationsConfig:
     """Where to send results, and which. ``providers`` maps each name to its settings."""
 
@@ -85,6 +94,7 @@ class Config:
     """
 
     hooks: Mapping[str, HookConfig] = field(default_factory=dict)
+    shared: tuple[SharedConfig, ...] = ()
     skip: tuple[str, ...] = ()
     hook_search_paths: tuple[str, ...] = ("githooks",)
     notifications: tuple[NotificationsConfig, ...] = ()
@@ -199,6 +209,7 @@ def parse_config(data: Any, shared: Config | None = None) -> Config:
     notifications = _notifications(top.take("notifications", dict, None))
     config = Config(
         hooks=_added(before.hooks, _hooks(top.take("hooks", dict, {}), all_parallel)),
+        shared=(*before.shared, *_shared(top.take("shared", list, []))),
         skip=(*before.skip, *top.take_strings("skip")),
         hook_search_paths=(*(shared.hook_search_paths if shared else ()), *folders)
         or before.hook_search_paths,
@@ -215,18 +226,61 @@ def parse_config(data: Any, shared: Config | None = None) -> Config:
     return config
 
 
+def parse_shared(data: Any) -> Config:
+    """Turn the content of a file that shares hooks with other projects into a ``Config``.
+
+    Such a file only says what to run. How to run it, and whom to tell, is up to each project.
+    """
+    settings = _Section(data if data is not None else {}, "")
+    known = {key: settings.take(key, object, None) for key in ("hooks", "hook_search_paths")}
+    settings.finish()
+    return parse_config(known)
+
+
+def with_shared_steps(config: Config, others: Sequence[Config]) -> Config:
+    """Put the steps that other repositories share before the project's own."""
+    hooks: dict[str, HookConfig] = {}
+    for other in (*others, config):
+        hooks = _added(hooks, other.hooks)
+    for name, own in config.hooks.items():
+        hooks[name] = replace(hooks[name], files=own.files)  # these are about the project's hooks
+    return replace(config, hooks=hooks)
+
+
+def _shared(sources: list[Any]) -> list[SharedConfig]:
+    found = []
+    for number, source in enumerate(sources, start=1):
+        section = _Section(source, f"shared[{number}]")
+        address = section.take("from", str, "")
+        commit = section.take("commit", str, "").lower()
+        section.finish()
+        if not address or address.startswith("-"):
+            raise ConfigurationError(f"{section.at('from')} should be the address of a repository.")
+        if not re.fullmatch("[0-9a-f]{40}", commit):
+            raise ConfigurationError(
+                f"{section.at('commit')} should be a full commit, because other names can be moved "
+                f"to other code. To find it: githooklib pin {address}"
+            )
+        found.append(SharedConfig(address, commit))
+    return found
+
+
 def _added(
-    shared: Mapping[str, HookConfig], own: Mapping[str, HookConfig]
+    first: Mapping[str, HookConfig], then: Mapping[str, HookConfig]
 ) -> dict[str, HookConfig]:
-    """Put one person's steps after the shared ones."""
-    hooks = dict(shared)
-    for name, mine in own.items():
-        theirs = shared.get(name, HookConfig())
-        steps = [replace(step, files=step.files or mine.files) for step in mine.steps]
-        hooks[name] = replace(
-            theirs,
-            steps=(*theirs.steps, *steps),
-            enabled=theirs.enabled and mine.enabled,
+    """Put the steps of one file after those of another."""
+    hooks = dict(first)
+    for name, later in then.items():
+        before = first.get(name, HookConfig())
+        steps = [
+            replace(step, files=step.files or hook.files)
+            for hook in (before, later)
+            for step in hook.steps
+        ]
+        hooks[name] = HookConfig(
+            steps=tuple(steps),
+            files=before.files or later.files,
+            enabled=before.enabled and later.enabled,
         )
     return hooks
 
@@ -381,11 +435,15 @@ __all__ = [
     "HookConfig",
     "StepConfig",
     "NotificationsConfig",
+    "SharedConfig",
     "CONFIG_NAMES",
     "PERSONAL_NAMES",
+    "SHARED_NAMES",
     "FILES",
     "ARGS",
     "find_config",
     "load_config",
     "parse_config",
+    "parse_shared",
+    "with_shared_steps",
 ]

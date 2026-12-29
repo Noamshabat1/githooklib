@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -20,7 +21,7 @@ from .git import Git
 from .git_hook import HookResult
 from .logger import setup_logging
 from .names import COMMIT_HOOKS, step_name
-from .output import Terminal, record_output, separate_step_output
+from .output import Terminal, record_output, separate_step_output, without_styles
 from .steps import Step
 from .unstaged import leftover_backups, only_staged_content
 
@@ -250,6 +251,24 @@ def exit_code(outcomes: Iterable[StepOutcome]) -> int:
     return next((code for code in failed if 0 < code < 256), 1) if failed else 0
 
 
+def as_json(hook_name: str, outcomes: Sequence[StepOutcome]) -> str:
+    """Return the result of a run for other programs, such as editors and build servers."""
+    steps = [
+        {
+            "name": outcome.step.name,
+            "status": outcome.status,
+            "seconds": round(outcome.seconds, 3),
+            "changed_files": outcome.changed,
+            "output": without_styles(outcome.text),
+            "note": outcome.note,
+        }
+        for outcome in outcomes
+    ]
+    return json.dumps(
+        {"hook": hook_name, "passed": exit_code(outcomes) == 0, "steps": steps}, indent=2
+    )
+
+
 def _groups(steps: Sequence[Step]) -> list[list[Step]]:
     """Put parallel steps that follow each other in one group, and every other step alone."""
     numbered = groupby(enumerate(steps), lambda pair: -1 if pair[1].parallel else pair[0])
@@ -297,4 +316,4 @@ def _short_traceback(error: Exception) -> str:
     return "".join(summary.format(chain=False)).strip()
 
 
-__all__ = ["HookRunner", "RunOptions", "StepOutcome", "exit_code", "SKIP_VARIABLE"]
+__all__ = ["HookRunner", "RunOptions", "StepOutcome", "exit_code", "as_json", "SKIP_VARIABLE"]

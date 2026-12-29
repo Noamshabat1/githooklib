@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from .changes import changed_files
-from .config import Config, load_config
+from .config import Config, load_config, with_shared_steps
 from .context import GitHookContext
 from .discovery import load_python_hooks
 from .exceptions import GithooklibException
@@ -16,6 +17,9 @@ from .names import did_you_mean
 from .output import Terminal, without_styles
 from .runner import HookRunner, RunOptions, StepOutcome, exit_code
 from .steps import Step, build_steps, hooks_with_steps
+
+if TYPE_CHECKING:
+    from .shared import SharedHooks
 
 _MESSAGE_HOOKS = ("commit-msg", "prepare-commit-msg", "applypatch-msg")
 
@@ -33,7 +37,12 @@ class Project:
         """Read a repository: this one, or the one the current folder belongs to."""
         git = git or Git.find()
         config = load_config(git.root)
-        return cls(git, config, load_python_hooks(git.root, config.hook_search_paths))
+        others = _shared_with(git, config)
+        shared_hooks = [hook for other in others for hook in other.python_hooks]
+        own_hooks = load_python_hooks(git.root, config.hook_search_paths)
+        if others:
+            config = with_shared_steps(config, [other.config for other in others])
+        return cls(git, config, [*shared_hooks, *own_hooks])
 
     def hooks(self) -> list[str]:
         """Return the Git hooks that have something to run."""
@@ -52,7 +61,7 @@ class Project:
             return 0
         context = GitHookContext(hook_name, [hook_name, *arguments], self.git.root, list(lines))
         context.changed_files = changed_files(self.git, context)
-        code = self._run(context, steps, terminal, RunOptions())
+        code = exit_code(self._run(context, steps, terminal, RunOptions()))
         if code and hook_name in ("pre-commit", "commit-msg", "pre-merge-commit", "pre-push"):
             what = "push" if hook_name == "pre-push" else "commit"
             terminal.line(f"\nThe {what} was stopped. To {what} anyway, add --no-verify.")
@@ -65,7 +74,7 @@ class Project:
         files: Sequence[str] | None,
         terminal: Terminal,
         options: RunOptions,
-    ) -> int:
+    ) -> list[StepOutcome]:
         """Run a hook that a person or a build server started, on the files they chose."""
         steps = self.steps(hook_name)
         if not steps:
@@ -90,12 +99,11 @@ class Project:
         steps: Sequence[Step],
         terminal: Terminal,
         options: RunOptions,
-    ) -> int:
+    ) -> list[StepOutcome]:
         outcomes = HookRunner(self.git, self.config, terminal, options).run(context, steps)
-        code = exit_code(outcomes)
         if any(outcome.status != "skipped" for outcome in outcomes):
-            self._notify(context.hook_name, outcomes, code == 0, terminal)
-        return code
+            self._notify(context.hook_name, outcomes, exit_code(outcomes) == 0, terminal)
+        return outcomes
 
     def _notify(
         self, hook_name: str, outcomes: Sequence[StepOutcome], success: bool, terminal: Terminal
@@ -117,6 +125,14 @@ class Project:
         problems = [text for providers in wanted for text in send_all(notification, providers)]
         if problems:
             terminal.line("\n" + "\n".join(problems))
+
+
+def _shared_with(git: Git, config: Config) -> list[SharedHooks]:
+    if not config.shared:
+        return []
+    from .shared import load
+
+    return [load(git, source) for source in config.shared]
 
 
 __all__ = ["Project"]

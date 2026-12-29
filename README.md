@@ -31,6 +31,8 @@ The commit was stopped. To commit anyway, add --no-verify.
 - **Fast:** on Linux it adds about 0.15 seconds to a commit, in a small project and in one with 30,000 files. A step can remember the files that already passed.
 - **Keeps what you have:** a hook that was there before goes on running, and comes back when you uninstall.
 - **Yours and the team's:** a personal file adds steps, or leaves some out, only for you.
+- **Ready checks:** leaked secrets, broken links, debug leftovers, protected branches, and more, with nothing else to install.
+- **Shared between projects:** keep your team's hooks in one repository, and use them in the others at a fixed version.
 - **Notifications:** desktop, Slack, email, or any webhook.
 - **The same on every system:** Windows, Linux, and macOS, with no shell scripts to write.
 
@@ -50,7 +52,7 @@ In your repository, run:
 githooklib init
 ```
 
-That's a working hook. It stops commits with merge conflicts, private keys, or very large files, and it adds a step for each tool your project already uses, such as Black, Ruff, or ESLint. Now make it yours.
+That's a working hook. It stops commits with merge conflicts, leaked keys, or very large files, and it adds a step for each tool your project already uses, such as Black, Ruff, or ESLint. Now make it yours.
 
 ### 1. Create a hook
 
@@ -117,10 +119,11 @@ githooklib uninstall [hook]        # Remove one, or all of them
 githooklib run <hook>              # Run a hook now, on the staged files
 githooklib run <hook> --since main # Run it on what your branch changed
 githooklib seed [example]          # Add a ready hook
+githooklib pin <address> [version] # Use hooks from another repository
 githooklib doctor                  # Look for reasons why hooks wouldn't run
 ```
 
-`run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, and `--no-cache`.
+`run` also takes `--all-files`, `--files a.py b.py`, `--verbose`, `--no-cache`, and `--json`, which prints the result for another program to read.
 
 To leave steps out of a commit, name them:
 
@@ -188,10 +191,24 @@ A mistake in the file stops the commit and says what to fix, so a typo never tur
 | --- | --- |
 | `merge-conflicts` | conflict marks left in a file |
 | `private-keys` | an SSH, TLS, or PGP private key |
+| `secrets` | an access token of GitHub, AWS, Slack, Stripe, and other services, or a password in an address |
 | `large-files` | a file over 1000 KB. Change it with `with: {max_kb: 500}` |
 | `data-files` | a JSON, YAML, or TOML file that can't be read |
 | `whitespace` | spaces at the end of a line, or no line break at the end of a file. With `restage: true` it fixes them |
+| `debug-leftovers` | `breakpoint()`, `debugger`, `binding.pry`, or a test marked `.only`, in Python, JavaScript, TypeScript, and Ruby |
+| `broken-links` | a Markdown link to a file that isn't there |
+| `portable-names` | a file name that Windows refuses, or two that differ only in capital letters |
+| `protected-branches` | a commit made on `main` or `master`. In `pre-push`, a push to them. Choose others with `with: {branches: [main, release]}` |
+| `branch-names` | a branch whose name doesn't fit `with: {pattern: "(feature\|fix)/.+"}` |
 | `conventional-commit` | a message that isn't like `fix: handle an empty reply`. For `commit-msg` |
+
+When `secrets`, `debug-leftovers`, or `broken-links` stops a line that is right as it is, say so in a comment on that line:
+
+```text
+key = "sk_live_..."  # githooklib: allow secrets
+```
+
+For a whole file, name it under the step's `exclude`.
 
 ### Your own settings
 
@@ -209,6 +226,55 @@ notifications:
   on_success: true
   desktop: {}
 ```
+
+### Hooks for several projects
+
+Put the hooks in a repository of their own, and list them in `.githooklib.shared.yaml` there:
+
+```yaml
+# .githooklib.shared.yaml
+hook_search_paths: checks
+
+hooks:
+  pre-commit:
+    steps:
+      - use: secrets
+      - use: no-todo
+```
+
+```python
+# checks/no_todo.py
+from githooklib import fail, hook
+
+
+@hook(files="*.py")
+def no_todo(context, word="TODO"):
+    for file in context.files:
+        if word in context.path(file).read_text(encoding="utf-8"):
+            return fail(f"{file} still has a {word}")
+```
+
+In each project, ask for the lines to add:
+
+```bash
+githooklib pin https://github.com/you/hooks v1.0
+```
+
+It shows every command and Python file that would run, and prints the `shared` part for `.githooklib.yaml`:
+
+```yaml
+shared:
+  - from: https://github.com/you/hooks
+    commit: 0123456789abcdef0123456789abcdef01234567  # v1.0
+```
+
+Then run `githooklib install`. The shared steps run before the project's own, and `use` finds the shared checks too.
+
+- **It can't change by itself:** a project names one full commit, because a version name can be moved to other code.
+- **Nothing is downloaded during a commit:** only `githooklib install` does that, and it lists what the new commit runs.
+- **It runs as you do:** use only repositories you trust, as with any package.
+
+Python files that import each other there do it with a dot, as in `from .words import WORD`.
 
 ### Hook chaining
 
@@ -282,10 +348,9 @@ Another tool may fit better when:
 
 - **You want your tools installed for you:** githooklib runs the ones you have. [pre-commit](https://github.com/pre-commit/pre-commit) downloads each one, and has many ready hooks.
 - **Nobody on the team has Python:** [lefthook](https://github.com/evilmartians/lefthook) is a single program, and [husky](https://github.com/typicode/husky) comes with npm.
-- **You want shared settings from another repository:** githooklib reads only the files in your project.
 - **Your steps are shell lines with `&&` or `|`:** steps run without a shell. Use one step for each command, or a Python hook.
 
-You can try it beside pre-commit: `githooklib install` keeps pre-commit's hook and runs it first.
+You can try it beside pre-commit: `githooklib install` keeps pre-commit's hook and runs it first, and `githooklib init` adds a step for each check of pre-commit's own that githooklib has too.
 
 ## API Reference
 

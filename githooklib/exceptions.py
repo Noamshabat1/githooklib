@@ -17,6 +17,10 @@ class GitError(GithooklibException):
     """Git refused a command, or there is no repository here."""
 
 
+class SharedHooksError(GithooklibException):
+    """Hooks shared by another repository can't be used."""
+
+
 class InstallError(GithooklibException):
     """A hook couldn't be installed or removed."""
 
@@ -26,5 +30,6 @@ __all__ = [
     "ConfigurationError",
     "HookLoadError",
     "GitError",
+    "SharedHooksError",
     "InstallError",
 ]

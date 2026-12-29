@@ -4,8 +4,14 @@ hooks:
     steps:
       - use: merge-conflicts
       - use: private-keys
+      - use: secrets
       - use: large-files
       - use: data-files
+      - use: debug-leftovers
+      - use: broken-links
+      - use: portable-names
+      - use: whitespace
+        restage: true
 
       - run: ruff check --fix --quiet {files}
         files: "*.py"

@@ -44,12 +44,21 @@ class Tool:
         return any(word.search(_text(file)) for file in _files(root, self.named_in))
 
     def is_installed_for(self, root: Path) -> bool:
-        """Tell whether the tool could run now."""
-        return find_program(self.program, root, tool_environment().get("PATH")) is not None
+        """Tell whether the tool could run now. A check of githooklib's own always can."""
+        return (
+            not self.program
+            or find_program(self.program, root, tool_environment().get("PATH")) is not None
+        )
 
 
 def _fixer(command: str, files: str) -> str:
     return f'run: {command} {{files}}\nfiles: "{files}"\nrestage: true'
+
+
+def _own(check: str, name_in_precommit: str, hook: str = "pre-commit", more: str = "") -> Tool:
+    """Return githooklib's own check for something that pre-commit's settings ask for."""
+    step = f"use: {check}{more}"
+    return Tool(check, "", hook, step, (".pre-commit-config.yaml",), mention=name_in_precommit)
 
 
 def _linter(command: str, files: str) -> str:
@@ -58,6 +67,12 @@ def _linter(command: str, files: str) -> str:
 
 # In the order they should run: what changes files first, then what only looks.
 TOOLS = (
+    _own("whitespace", "trailing-whitespace|end-of-file-fixer", more="\nrestage: true"),
+    _own("data-files", "check-json|check-yaml|check-toml"),
+    _own("debug-leftovers", "debug-statements"),
+    _own("portable-names", "check-case-conflict|check-illegal-windows-names"),
+    _own("protected-branches", "no-commit-to-branch"),
+    _own("conventional-commit", "conventional-pre-commit", hook="commit-msg"),
     Tool("isort", "isort", "pre-commit", _fixer("isort", "*.py"), _PYTHON, (".isort.cfg",)),
     Tool("black", "black", "pre-commit", _fixer("black --quiet", "*.py"), _PYTHON),
     Tool(
@@ -112,6 +127,7 @@ hooks:
     steps:
       - use: merge-conflicts
       - use: private-keys
+      - use: secrets
       - use: large-files
 """
 
@@ -140,12 +156,10 @@ def starter_config(tools: Mapping[Tool, bool]) -> str:
             text += "\n" + (step if installed else _as_comment(step, 6))
     if text == _TOP:
         text += _EXAMPLE
-    later = [tool for tool in tools if tool.hook != "pre-commit"]
-    if later:
-        text += _LATER
-    for hook in dict.fromkeys(tool.hook for tool in later):
-        steps = "\n".join(_indented(tool.step) for tool in later if tool.hook == hook)
-        text += _as_comment(f"  {hook}:\n    steps:\n{steps}", 2)
+    for hook in dict.fromkeys(tool.hook for tool in tools if tool.hook != "pre-commit"):
+        steps = "\n".join(_indented(tool.step) for tool in tools if tool.hook == hook)
+        part = f"  {hook}:\n    steps:\n{steps}"
+        text += _LATER + _as_comment(part, 2) if hook == "pre-push" else f"\n{part}"
     return text
 
 

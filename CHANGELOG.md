@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.0
+
+Hooks and configuration files from before go on working.
+
+### New
+
+- Six built-in checks: `secrets`, `debug-leftovers`, `broken-links`, `portable-names`, `protected-branches`, and `branch-names`.
+- A comment such as `githooklib: allow secrets` lets one line pass.
+- `shared` uses hooks from another repository, at one full commit. `githooklib pin` finds that commit and shows what it would run.
+- `run --json` prints the result for editors and build servers.
+- `init` adds the checks that a project had through pre-commit, and looks for leaked secrets from the start.
+
 ## 2.1.0
 
 Hooks and configuration files from 2.0 and 1.x go on working.

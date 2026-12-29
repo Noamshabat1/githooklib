@@ -31,13 +31,21 @@ def find_hook_files(root: Path, folders: Sequence[str]) -> list[Path]:
     ]
 
 
-def load_python_hooks(root: Path, folders: Sequence[str]) -> list[PythonHook]:
-    """Load the project's hook files and return the hooks in them, in file order."""
+def load_python_hooks(root: Path, folders: Sequence[str], package: str = "") -> list[PythonHook]:
+    """Load a project's hook files and return the hooks in them, in file order.
+
+    Files from another repository go in a ``package`` of their own, because their names can be
+    the same as the project's.
+    """
     files = find_hook_files(root, folders)
     if not files:
         return []
+    if package:
+        holder = ModuleType(package)
+        holder.__path__ = [str(root)]
+        sys.modules[package] = holder
     with _importing_from(root):
-        return [hook for file in files for hook in python_hooks_in(_load(root, file))]
+        return [hook for file in files for hook in python_hooks_in(_load(root, file, package))]
 
 
 @contextmanager
@@ -59,19 +67,19 @@ def _importing_from(root: Path) -> Iterator[None]:
         sys.path.append(folder)
 
 
-def _load(root: Path, file: Path) -> ModuleType:
+def _load(root: Path, file: Path, package: str) -> ModuleType:
     try:
-        return _import(root, file)
+        return _import(root, file, package)
     except (KeyboardInterrupt, GeneratorExit):
         raise
     except BaseException as error:  # a hook file may even call sys.exit() when it is loaded
         raise HookLoadError(_explain(root, file, error)) from error
 
 
-def _import(root: Path, file: Path) -> ModuleType:
+def _import(root: Path, file: Path, package: str) -> ModuleType:
     parts = file.with_suffix("").relative_to(root).parts if file.is_relative_to(root) else ()
     if parts and not any("." in part for part in parts):
-        return importlib.import_module(".".join(parts))
+        return importlib.import_module(".".join([package, *parts] if package else parts))
     spec = importlib.util.spec_from_file_location(file.stem, file)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

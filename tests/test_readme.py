@@ -31,10 +31,14 @@ def test_every_configuration_is_valid(block: str) -> None:
     parse_config(yaml.safe_load(block))
 
 
+def _write(repo: Repo, block: str) -> None:
+    """Write a block to the file that its first line names."""
+    repo.write(block.partition("\n")[0].removeprefix("# "), block)
+
+
 def test_the_hooks_run_as_they_are_written(repo: Repo) -> None:
-    for block in _blocks("python"):
-        name = block.partition("\n")[0].removeprefix("# ")
-        repo.write(name, block)
+    for block in _blocks("python")[:2]:
+        _write(repo, block)
     repo.write("test_app.py", "def test_app():\n    assert True\n")
     repo.tool("install")
     repo.git("add", ".")
@@ -48,6 +52,34 @@ def test_the_hooks_run_as_they_are_written(repo: Repo) -> None:
     repo.write("test_app.py", "def test_app():\n    if 0: breakpoint()\n")
     repo.git("add", ".")
     assert "test_app.py still has a breakpoint()" in repo.commit(fails=True)
+
+
+def test_hooks_for_several_projects(repo: Repo, tmp_path: Path) -> None:
+    library = Repo.create(tmp_path / "hooks")
+    settings, pinned = (block for block in _blocks("yaml") if "shared" in block)
+    _write(library, settings)
+    _write(library, _blocks("python")[2])
+    library.git("add", ".")
+    library.commit()
+    library.git("tag", "v1.0")
+
+    output = repo.tool("pin", "https://github.com/you/hooks", "v1.0", **_instead_of(library))
+    lines = output[output.index("shared:") :]
+    assert re.sub("[0-9a-f]{40}", "", lines) == re.sub("[0-9a-f]{40}", "", pinned)
+    repo.config(lines)
+    repo.tool("install")
+    repo.write("a.py", "# TODO\n")
+    repo.git("add", ".")
+    assert "a.py still has a TODO" in repo.commit(fails=True)
+
+
+def _instead_of(library: Repo) -> dict[str, str]:
+    """Let Git find the made-up address in a folder."""
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"url.{library.path.as_posix()}.insteadOf",
+        "GIT_CONFIG_VALUE_0": "https://github.com/you/hooks",
+    }
 
 
 def test_the_example_at_the_top_is_real_output(repo: Repo) -> None:
@@ -76,6 +108,6 @@ def test_nothing_is_missing() -> None:
         assert f"| `{check.name}` |" in README
     for example in examples():
         assert f"- `{example}`:" in README
-    for setting in ("run", "use", "with", "skip", *StepConfig.__dataclass_fields__):
+    for setting in ("run", "use", "with", "skip", "shared", *StepConfig.__dataclass_fields__):
         if setting != "options":
             assert f"`{setting}`" in README, setting
